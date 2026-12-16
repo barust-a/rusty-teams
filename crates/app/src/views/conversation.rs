@@ -246,7 +246,8 @@ struct ReactionDetails {
 enum ReactionAttempt {
     Acted,
     Started,
-    AlreadyThere,
+    /// The reaction was already there, or already gone for a removal.
+    AlreadyDone,
     MissingMessage,
     Blocked,
 }

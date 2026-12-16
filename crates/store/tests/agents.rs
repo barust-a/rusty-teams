@@ -158,6 +158,7 @@ fn reaction(id: &str, message_id: &str, minute: u32) -> AgentReactionRecord {
         conversation_id: "c1".to_owned(),
         message_id: message_id.to_owned(),
         emoji: "\u{1F44D}".to_owned(),
+        remove: false,
         agent: None,
         session_id: None,
         created_at: at(minute),
@@ -169,9 +170,11 @@ fn reaction(id: &str, message_id: &str, minute: u32) -> AgentReactionRecord {
 #[test]
 fn reaction_proposals_persist_until_resolved() {
     let store = Store::open_in_memory().unwrap();
-    store
-        .insert_agent_reaction(&reaction("r2", "m2", 2))
-        .unwrap();
+    let removal = AgentReactionRecord {
+        remove: true,
+        ..reaction("r2", "m2", 2)
+    };
+    store.insert_agent_reaction(&removal).unwrap();
     store
         .insert_agent_reaction(&reaction("r1", "m1", 1))
         .unwrap();
@@ -184,8 +187,7 @@ fn reaction_proposals_persist_until_resolved() {
             .unwrap()
     );
     let pending = store.pending_agent_reactions().unwrap();
-    assert_eq!(pending.len(), 1);
-    assert_eq!(pending[0].id, "r2");
+    assert_eq!(pending, [removal]);
 }
 
 #[test]

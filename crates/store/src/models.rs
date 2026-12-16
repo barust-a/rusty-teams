@@ -472,6 +472,8 @@ pub struct AgentReactionRecord {
     pub conversation_id: String,
     pub message_id: String,
     pub emoji: String,
+    /// Takes the user's own reaction back instead of adding one.
+    pub remove: bool,
     pub agent: Option<String>,
     pub session_id: Option<String>,
     pub created_at: DateTime<Utc>,

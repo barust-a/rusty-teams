@@ -117,6 +117,8 @@ pub struct ReactionProposal {
     pub conversation_id: String,
     pub message_id: String,
     pub emoji: String,
+    /// Takes the user's own reaction back instead of adding one.
+    pub remove: bool,
     pub agent: Option<String>,
     pub writer: Option<String>,
     pub session_id: Option<String>,
@@ -129,6 +131,7 @@ pub struct NewReactionProposal {
     pub conversation_id: String,
     pub message_id: String,
     pub emoji: String,
+    pub remove: bool,
     pub agent: Option<String>,
     pub writer: Option<String>,
     pub session_id: Option<String>,
@@ -772,6 +775,7 @@ impl AgentHub {
             conversation_id: new.conversation_id,
             message_id: new.message_id,
             emoji: new.emoji,
+            remove: new.remove,
             agent: new.agent,
             writer: new.writer,
             session_id: new.session_id,
@@ -783,6 +787,7 @@ impl AgentHub {
             conversation_id: reaction.conversation_id.clone(),
             message_id: reaction.message_id.clone(),
             emoji: reaction.emoji.clone(),
+            remove: reaction.remove,
             agent: reaction.agent.clone(),
             session_id: reaction.session_id.clone(),
             created_at: reaction.created_at,
@@ -1143,6 +1148,7 @@ fn reaction_from_record(record: AgentReactionRecord) -> ReactionProposal {
         conversation_id: record.conversation_id,
         message_id: record.message_id,
         emoji: record.emoji,
+        remove: record.remove,
         agent: record.agent,
         writer: None,
         session_id: record.session_id,
@@ -1769,6 +1775,24 @@ mod tests {
             receiver.try_recv().unwrap(),
             UiEvent::ReactionProposalChanged(reaction)
         );
+    }
+
+    #[test]
+    fn a_pending_removal_stays_a_removal_after_a_restart() {
+        let (hub, _ui, store) = hub_with(open_policy());
+        let removal = hub
+            .add_reaction_proposal(NewReactionProposal {
+                conversation_id: "c1".to_owned(),
+                message_id: "m1".to_owned(),
+                emoji: "\u{1F44D}".to_owned(),
+                remove: true,
+                ..NewReactionProposal::default()
+            })
+            .unwrap();
+        let (sender, _receiver) = unbounded_channel();
+        let restored = AgentHub::new(store, open_policy(), sender);
+        restored.restore_pending().unwrap();
+        assert_eq!(restored.pending_reactions("c1"), [removal]);
     }
 
     fn propose_with_image(hub: &AgentHub, conversation_id: &str) -> Proposal {

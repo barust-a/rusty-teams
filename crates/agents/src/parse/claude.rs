@@ -144,7 +144,7 @@ fn tool_label(block: &Value) -> String {
         "Task" | "Agent" => "Running subagent".to_string(),
         "TodoWrite" => "Planning".to_string(),
         "mcp__teams__write_message" => "Writing reply".to_string(),
-        "mcp__teams__add_reaction" => "Reacting".to_string(),
+        "mcp__teams__add_reaction" | "mcp__teams__remove_reaction" => "Reacting".to_string(),
         other if other.starts_with("mcp__teams__") => "Reading Teams".to_string(),
         other => other.to_string(),
     }

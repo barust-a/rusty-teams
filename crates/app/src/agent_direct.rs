@@ -9,10 +9,11 @@ use store::{MessageRecord, OutboxTarget};
 
 use crate::agent_api::{self, ProposalEntry};
 use crate::app_state::AppState;
+use crate::emoticons;
 use crate::i18n::tr;
 use crate::notice::short_error;
 use crate::outbox::{deliver, new_outbox_id, outbox_record};
-use crate::rows::{api_reaction, reaction_glyph, reply_excerpt};
+use crate::rows::{api_reaction, own_reaction_glyph, reaction_glyph, reply_excerpt};
 use crate::runtime;
 use crate::views::attachment_tray::Destination;
 use crate::views::composer::ReplyPreview;
@@ -29,7 +30,7 @@ pub fn install(state: Entity<AppState>, cx: &mut App) {
         }
         for reaction in agent_api::direct_reactions(cx) {
             if reacting.borrow_mut().insert(reaction.id.clone()) {
-                add_reaction(&state, reaction, reacting.clone(), cx);
+                change_reaction(&state, reaction, reacting.clone(), cx);
             }
         }
     })
@@ -168,7 +169,7 @@ fn send_message(state: &Entity<AppState>, entry: ProposalEntry, cx: &mut App) {
     .detach();
 }
 
-fn add_reaction(
+fn change_reaction(
     state: &Entity<AppState>,
     reaction: ReactionProposal,
     reacting: Rc<RefCell<HashSet<String>>>,
@@ -183,7 +184,27 @@ fn add_reaction(
         reacting.borrow_mut().remove(&reaction.id);
         return;
     };
-    if message(state, &conversation_id, &message_id, cx).is_none() {
+    let wanted = reaction_glyph(&reaction.emoji);
+    // Teams removes a reaction by its exact type, so take the skin tone the user reacted with,
+    // and the default tone when the stored reaction lost it, as a click on the pill does.
+    let glyph = message(state, &conversation_id, &message_id, cx).and_then(|record| {
+        if !reaction.remove {
+            return Some(wanted.clone());
+        }
+        let store = state.read(cx).store.clone();
+        let my_user_id = crate::data::me(&store).map(|me| me.user_id);
+        let own = own_reaction_glyph(
+            &teams_core::reactions(&record),
+            &wanted,
+            my_user_id.as_deref(),
+        )?;
+        Some(if emoticons::without_tone(&own) == own {
+            emoticons::with_tone(&own, teams_core::skin_tone(&store))
+        } else {
+            own
+        })
+    });
+    let Some(glyph) = glyph else {
         agent_api::resolve_reaction_proposal(
             &conversation_id,
             &message_id,
@@ -193,20 +214,27 @@ fn add_reaction(
         );
         reacting.borrow_mut().remove(&reaction.id);
         return;
-    }
-    let reaction_type = api_reaction(&reaction_glyph(&reaction.emoji));
+    };
+    let reaction_type = api_reaction(&glyph);
+    let remove = reaction.remove;
     let receiver = runtime::spawn({
         let (conversation_id, message_id) = (conversation_id.clone(), message_id.clone());
         async move {
-            engine
-                .set_reaction(&conversation_id, &message_id, &reaction_type)
-                .await
+            if remove {
+                engine
+                    .unset_reaction(&conversation_id, &message_id, &reaction_type)
+                    .await
+            } else {
+                engine
+                    .set_reaction(&conversation_id, &message_id, &reaction_type)
+                    .await
+            }
         }
     });
     cx.spawn(async move |cx| {
-        let added = matches!(receiver.await, Ok(Ok(())));
+        let done = matches!(receiver.await, Ok(Ok(())));
         cx.update(|cx| {
-            if added {
+            if done {
                 agent_api::resolve_reaction_proposal(
                     &conversation_id,
                     &message_id,

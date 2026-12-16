@@ -135,18 +135,20 @@ impl RenderEnv {
             .cloned()?;
         let (accept_view, discard_view) = (self.view.clone(), self.view.clone());
         let (accept_key, discard_key) = (message.key.clone(), message.key.clone());
-        let (emoji, discard_id, accept_id) = (
+        let (emoji, discard_id, accept_id, remove) = (
             proposal.emoji.clone(),
             proposal.id.clone(),
             proposal.id.clone(),
+            proposal.remove,
         );
         Some(ReactionPill {
             agent: agent_label(proposal.agent.as_deref()),
             emoji: proposal.emoji,
+            remove,
             accept: Rc::new(move |cx| {
                 accept_view
                     .update(cx, |this, cx| {
-                        this.accept_reaction(&accept_key, &accept_id, &emoji, cx)
+                        this.accept_reaction(&accept_key, &accept_id, &emoji, remove, cx)
                     })
                     .ok();
             }),

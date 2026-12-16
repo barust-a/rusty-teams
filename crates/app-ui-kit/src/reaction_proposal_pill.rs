@@ -4,7 +4,7 @@ use gpui_kit::component::h_flex;
 use gpui_kit::*;
 
 use app_base::theme;
-use app_base::ui_locale::tr;
+use app_base::ui_locale::{tr, tr_with};
 
 const PILL_HEIGHT: f32 = 26.;
 const PILL_PADDING: f32 = 10.;
@@ -18,6 +18,8 @@ pub type PillAction = Rc<dyn Fn(&mut App)>;
 pub struct ReactionPill {
     pub agent: &'static str,
     pub emoji: String,
+    /// The agent wants to take the user's own reaction back.
+    pub remove: bool,
     pub accept: PillAction,
     pub discard: PillAction,
 }
@@ -32,6 +34,14 @@ fn pill_link(id: String, label: String, color: Hsla, action: PillAction) -> Stat
         .hover(|link| link.underline())
         .child(label)
         .on_click(move |_, _, cx| action(cx))
+}
+
+fn proposed_change(pill: &ReactionPill) -> String {
+    if pill.remove {
+        tr_with("proposal.remove_reaction", &[("emoji", &pill.emoji)])
+    } else {
+        pill.emoji.clone()
+    }
 }
 
 pub fn reaction_pill(pill: ReactionPill, key: &str) -> Div {
@@ -49,7 +59,7 @@ pub fn reaction_pill(pill: ReactionPill, key: &str) -> Div {
             div()
                 .flex_none()
                 .text_color(theme::text_muted())
-                .child(format!("{}: {}", pill.agent, pill.emoji)),
+                .child(format!("{}: {}", pill.agent, proposed_change(&pill))),
         )
         .child(pill_link(
             format!("reaction-accept-{key}"),

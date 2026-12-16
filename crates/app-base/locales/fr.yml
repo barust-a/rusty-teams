@@ -1664,6 +1664,7 @@ proposal:
   mentions: "Mentions : %{names}"
   edit: Modifier
   discard: Abandonner
+  remove_reaction: "Retirer %{emoji}"
   request_changes: Demander des modifications
   request_changes_placeholder: "Que doit modifier %{agent} ?"
   send_feedback: "Envoyer à %{agent}"
@@ -2612,6 +2613,7 @@ agent_api:
   could_not_create: "Impossible de créer %{subject} : %{reason}"
   proposes_reply: "%{agent} propose une réponse"
   proposes_reaction: "%{agent} propose une réaction"
+  proposes_reaction_removal: "%{agent} propose de retirer une réaction"
   headline_in: "%{title} dans %{chat}"
   reaction_to: "%{glyph} à : %{excerpt}"
   not_in_contacts: "%{name} (ne figure pas dans vos contacts)"

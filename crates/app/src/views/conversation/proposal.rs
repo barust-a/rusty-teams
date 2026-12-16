@@ -8,6 +8,7 @@ use mcp::{Outcome, ReactionOutcome};
 
 use super::{ConversationView, ReactionAttempt};
 use crate::agent_api::{self, ProposalEntry};
+use crate::emoticons;
 use crate::i18n::tr;
 use crate::rows::reaction_glyph;
 use crate::views::attachment_tray::Destination;
@@ -300,6 +301,7 @@ impl ConversationView {
         message_id: &str,
         proposal_id: &str,
         emoji: &str,
+        remove: bool,
         cx: &mut Context<Self>,
     ) {
         let Some(conversation_id) = self.conversation_id() else {
@@ -309,24 +311,31 @@ impl ConversationView {
             .pending_reactions
             .get(message_id)
             .is_some_and(|entries| {
-                entries
-                    .iter()
-                    .any(|(glyph, added)| *added && *glyph == reaction_glyph(emoji))
+                entries.iter().any(|(glyph, added)| {
+                    *added != remove
+                        && emoticons::without_tone(glyph)
+                            == emoticons::without_tone(&reaction_glyph(emoji))
+                })
             });
         if in_flight
             || !self.reaction_proposal_is_current(&conversation_id, message_id, proposal_id, cx)
         {
             return;
         }
-        let outcome =
-            match self.change_reaction(message_id, emoji, true, Some(proposal_id.to_owned()), cx) {
-                ReactionAttempt::Started => return,
-                ReactionAttempt::Acted => ReactionOutcome::Accepted,
-                ReactionAttempt::AlreadyThere | ReactionAttempt::MissingMessage => {
-                    ReactionOutcome::Stale
-                }
-                ReactionAttempt::Blocked => return,
-            };
+        let outcome = match self.change_reaction(
+            message_id,
+            emoji,
+            Some(!remove),
+            Some(proposal_id.to_owned()),
+            cx,
+        ) {
+            ReactionAttempt::Started => return,
+            ReactionAttempt::Acted => ReactionOutcome::Accepted,
+            ReactionAttempt::AlreadyDone | ReactionAttempt::MissingMessage => {
+                ReactionOutcome::Stale
+            }
+            ReactionAttempt::Blocked => return,
+        };
         agent_api::resolve_reaction_proposal(
             &conversation_id,
             message_id,

@@ -22,6 +22,7 @@ pub enum PendingKind {
         glyph: String,
         message_id: String,
         excerpt: Option<String>,
+        remove: bool,
     },
 }
 
@@ -39,7 +40,8 @@ impl PendingProposal {
     pub fn title(&self) -> String {
         let key = match self.kind {
             PendingKind::Reply { .. } => "agent_api.proposes_reply",
-            PendingKind::Reaction { .. } => "agent_api.proposes_reaction",
+            PendingKind::Reaction { remove: false, .. } => "agent_api.proposes_reaction",
+            PendingKind::Reaction { remove: true, .. } => "agent_api.proposes_reaction_removal",
         };
         tr_with(key, &[("agent", self.agent)])
     }
@@ -116,6 +118,7 @@ pub fn collect(
                 glyph: reaction_glyph(&reaction.emoji),
                 message_id: reaction.message_id.clone(),
                 excerpt: excerpts.get(&reaction.id).cloned(),
+                remove: reaction.remove,
             },
             created_at: reaction.created_at,
             seen: seen.contains(&reaction.id),
@@ -211,6 +214,7 @@ mod tests {
             conversation_id: "chat-b".into(),
             message_id: "m7".into(),
             emoji: "like".into(),
+            remove: false,
             agent: Some("copilot".into()),
             writer: None,
             session_id: None,
@@ -256,6 +260,14 @@ mod tests {
         );
         assert_eq!(pending[1].detail(), "Looks good to me");
         assert!(pending[0].detail().ends_with(" to: Ship it?"));
+
+        let removal = ReactionProposal {
+            remove: true,
+            ..reaction("r2", 8)
+        };
+        let reactions = HashMap::from([(("chat-b".to_owned(), "m7".to_owned()), removal)]);
+        let pending = collect(&HashMap::new(), &reactions, &excerpts, &seen);
+        assert_eq!(pending[0].title(), "Copilot proposes removing a reaction");
     }
 
     #[test]

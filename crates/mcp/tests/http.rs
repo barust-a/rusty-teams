@@ -67,11 +67,18 @@ impl TeamsSource for FakeSource {
                 kind: ImageKind::Gif,
                 alt: Some("dancing cat".to_owned()),
             }],
-            reactions: vec![ReactionInfo {
-                emoji: "\u{1F44D}".to_owned(),
-                count: 2,
-                mine: true,
-            }],
+            reactions: vec![
+                ReactionInfo {
+                    emoji: "\u{1F44D}".to_owned(),
+                    count: 2,
+                    mine: true,
+                },
+                ReactionInfo {
+                    emoji: "\u{2764}".to_owned(),
+                    count: 1,
+                    mine: false,
+                },
+            ],
             mentions: vec![MentionInfo {
                 name: "Bob Sample".to_owned(),
                 user_id: Some("user-bob".to_owned()),
@@ -434,7 +441,7 @@ async fn raw_status(addr: std::net::SocketAddr, host: &str, authorization: Optio
 }
 
 #[tokio::test]
-async fn lists_all_fourteen_tools_and_marks_reads_read_only() {
+async fn lists_all_fifteen_tools_and_marks_reads_read_only() {
     let harness = Harness::start(true).await;
     let client = harness.client().await;
     let tools = client.list_all_tools().await.unwrap();
@@ -448,6 +455,7 @@ async fn lists_all_fourteen_tools_and_marks_reads_read_only() {
         let writes = [
             "write_message",
             "add_reaction",
+            "remove_reaction",
             "create_meeting",
             "schedule_wakeup",
         ]
@@ -456,7 +464,12 @@ async fn lists_all_fourteen_tools_and_marks_reads_read_only() {
         if writes {
             let annotations = tool.annotations.as_ref().unwrap();
             assert_eq!(annotations.read_only_hint, Some(false), "{}", tool.name);
-            assert_eq!(annotations.destructive_hint, Some(false), "{}", tool.name);
+            assert_eq!(
+                annotations.destructive_hint,
+                Some(tool.name == "remove_reaction"),
+                "{}",
+                tool.name
+            );
         }
     }
     assert_eq!(
@@ -472,6 +485,7 @@ async fn lists_all_fourteen_tools_and_marks_reads_read_only() {
             "list_meetings",
             "read_messages",
             "recent_messages",
+            "remove_reaction",
             "schedule_wakeup",
             "search_messages",
             "wait_for_event",
@@ -916,7 +930,10 @@ async fn read_messages_adds_rich_fields_only_where_present() {
     );
     assert_eq!(
         rich["reactions"],
-        json!([{"emoji": "\u{1F44D}", "count": 2, "mine": true}])
+        json!([
+            {"emoji": "\u{1F44D}", "count": 2, "mine": true},
+            {"emoji": "\u{2764}", "count": 1, "mine": false}
+        ])
     );
     assert_eq!(
         rich["mentions"],
@@ -1799,6 +1816,93 @@ async fn adding_a_reaction_the_user_already_made_is_refused() {
     assert!(is_error);
     assert!(text.contains("already reacted"), "{text}");
     assert!(harness.hub.pending_reactions(ALLOWED_CHAT).is_empty());
+}
+
+#[tokio::test]
+async fn removing_an_own_reaction_goes_through_review() {
+    let harness = Harness::start(true).await;
+    let client = harness.client().await;
+    let cursor = event_cursor(&client).await;
+    let (is_error, body) = call(
+        &client,
+        "remove_reaction",
+        json!({"conversation_id": ALLOWED_CHAT, "message_id": RICH_MESSAGE, "emoji": "\u{1F44D}"}),
+    )
+    .await;
+    assert!(!is_error, "{body}");
+    let body = json_of(&body);
+    assert_eq!(body["state"], "pending");
+    let pending = harness.hub.pending_reactions(ALLOWED_CHAT);
+    assert_eq!(pending.len(), 1);
+    assert!(pending[0].remove);
+    assert!(!pending[0].direct);
+    assert!(harness.store.pending_agent_reactions().unwrap()[0].remove);
+    let proposal_id = body["proposal_id"].as_str().unwrap();
+    assert!(
+        harness
+            .hub
+            .resolve_reaction(proposal_id, mcp::ReactionOutcome::Accepted)
+    );
+    let events = next_events(&client, cursor).await;
+    assert_eq!(events["events"][0]["type"], "reaction_resolved");
+    assert_eq!(events["events"][0]["outcome"], "accepted");
+}
+
+#[tokio::test]
+async fn without_review_an_own_reaction_is_removed_right_away() {
+    let harness = Harness::start(true).await;
+    let mut policy = harness.hub.policy();
+    policy.review = false;
+    harness.hub.set_policy(policy);
+    let client = harness.client().await;
+    let (is_error, body) = call(
+        &client,
+        "remove_reaction",
+        json!({"conversation_id": ALLOWED_CHAT, "message_id": RICH_MESSAGE, "emoji": "\u{1F44D}"}),
+    )
+    .await;
+    assert!(!is_error, "{body}");
+    assert_eq!(json_of(&body)["state"], "sending");
+    let pending = harness.hub.pending_reactions(ALLOWED_CHAT);
+    assert!(pending[0].remove && pending[0].direct);
+}
+
+#[tokio::test]
+async fn only_the_users_own_reactions_can_be_removed() {
+    let harness = Harness::start(true).await;
+    let client = harness.client().await;
+    let reaction = |conversation_id: &str, message_id: &str, emoji: &str| json!({"conversation_id": conversation_id, "message_id": message_id, "emoji": emoji});
+    let cases = [
+        (
+            reaction(ALLOWED_CHAT, RICH_MESSAGE, "\u{2764}"),
+            "only the user's own reactions",
+        ),
+        (
+            reaction(ALLOWED_CHAT, "m2", "\u{1F44D}"),
+            "only the user's own reactions",
+        ),
+        (
+            reaction(HIDDEN_CHAT, "m3", "\u{1F44D}"),
+            "not found or not allowed",
+        ),
+    ];
+    for (arguments, expected) in cases {
+        let (is_error, text) = call(&client, "remove_reaction", arguments).await;
+        assert!(is_error, "{text}");
+        assert!(text.contains(expected), "{text}");
+    }
+    assert!(harness.hub.pending_reactions(ALLOWED_CHAT).is_empty());
+
+    let off = Harness::start(false).await;
+    let client = off.client().await;
+    let (is_error, text) = call(
+        &client,
+        "remove_reaction",
+        reaction(ALLOWED_CHAT, RICH_MESSAGE, "\u{1F44D}"),
+    )
+    .await;
+    assert!(is_error);
+    assert!(text.contains("turned off"), "{text}");
 }
 
 #[tokio::test]

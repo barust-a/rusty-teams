@@ -18,7 +18,7 @@ use super::image_scale::downscale;
 use super::source::AppSource;
 use super::{AgentApi, ProposalEntry, ProposalPicture, ProposalStatus, Thumbnail};
 use crate::backend::Engine;
-use crate::rows::reaction_glyph;
+use crate::rows::{has_own_reaction, reaction_glyph};
 use crate::runtime;
 
 const PREVIEW_CHARACTERS: usize = 200;
@@ -412,11 +412,18 @@ pub fn expire_reaction_proposals(
 }
 
 /// An own reaction with the proposed emoji from after the proposal means the user accepted it.
+/// For a removal, the own reaction being gone, in any skin tone, means it was taken back.
 fn own_reaction_outcome(
     message: &MessageRecord,
     proposal: &ReactionProposal,
     my_user_id: Option<&str>,
 ) -> Option<ReactionOutcome> {
+    if proposal.remove {
+        my_user_id?;
+        let reactions = teams_core::reactions(message);
+        return (!has_own_reaction(&reactions, &proposal.emoji, my_user_id))
+            .then_some(ReactionOutcome::Accepted);
+    }
     let wanted = reaction_glyph(&proposal.emoji);
     let own: Vec<_> = teams_core::reactions(message)
         .into_iter()
@@ -1000,6 +1007,56 @@ mod tests {
             super::own_reaction_outcome(&reacted(at(-3600)), &reaction, Some(ME)),
             Some(ReactionOutcome::Stale)
         );
+    }
+
+    #[test]
+    fn a_removal_stays_pending_while_the_own_reaction_is_there_and_is_accepted_once_it_is_gone() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let hub = hub_with(&store);
+        let removal = hub
+            .add_reaction_proposal(NewReactionProposal {
+                conversation_id: CONVERSATION.to_owned(),
+                message_id: "m1".to_owned(),
+                emoji: "\u{1F44D}".to_owned(),
+                remove: true,
+                ..NewReactionProposal::default()
+            })
+            .unwrap();
+        let before = (removal.created_at - chrono::Duration::hours(1)).to_rfc3339();
+        let mut liked = message("m1", "user-ada", &[]);
+        liked.reactions_json = format!(
+            r#"[{{"reaction_type":"like","user_id":"{ME}","user_name":null,"created_at":"{before}"}}]"#
+        );
+        assert_eq!(
+            super::own_reaction_outcome(&liked, &removal, Some(ME)),
+            None
+        );
+        let mut toned = liked.clone();
+        toned.reactions_json = toned
+            .reactions_json
+            .replace("\"like\"", "\"\u{1F44D}\u{1F3FD}\"");
+        assert_eq!(
+            super::own_reaction_outcome(&toned, &removal, Some(ME)),
+            None
+        );
+        let gone = message("m1", "user-ada", &[]);
+        assert_eq!(super::own_reaction_outcome(&gone, &removal, None), None);
+        store.upsert_messages(&[liked]).unwrap();
+        expire_reaction_proposals(&hub, &store, CONVERSATION, Some(ME));
+        assert_eq!(hub.pending_reactions(CONVERSATION), [removal]);
+
+        store
+            .upsert_messages(&[message("m1", "user-ada", &[("like", "user-ada")])])
+            .unwrap();
+        expire_reaction_proposals(&hub, &store, CONVERSATION, Some(ME));
+        assert!(hub.pending_reactions(CONVERSATION).is_empty());
+        assert!(events(&hub).iter().any(|kind| matches!(
+            kind,
+            EventKind::ReactionResolved {
+                outcome: ReactionOutcome::Accepted,
+                ..
+            }
+        )));
     }
 
     #[test]
