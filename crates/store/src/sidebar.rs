@@ -376,7 +376,25 @@ const LETTER_FOLDS: &[(&str, &str)] = &[
     ("ії", "и"),
 ];
 
+/// Combining marks, as in a name saved in decomposed form ("E" + U+0301 for "É", common
+/// for file names that come from a Mac). They add no weight, so the name sorts under its
+/// base letter; the accent still breaks ties.
+fn is_combining_mark(character: char) -> bool {
+    matches!(
+        character,
+        '\u{0300}'..='\u{036F}'
+            | '\u{1AB0}'..='\u{1AFF}'
+            | '\u{1DC0}'..='\u{1DFF}'
+            | '\u{20D0}'..='\u{20FF}'
+            | '\u{FE20}'..='\u{FE2F}'
+            | '\u{3099}'..='\u{309A}'
+    )
+}
+
 fn primary_weights(character: char) -> Vec<(u8, u32)> {
+    if is_combining_mark(character) {
+        return Vec::new();
+    }
     if character.is_whitespace() {
         return vec![(0, 0)];
     }
@@ -402,7 +420,17 @@ fn sort_key(name: &str) -> (Vec<(u8, u32)>, String) {
         .chars()
         .flat_map(char::to_lowercase)
         .collect();
-    let primary = lowered.chars().flat_map(primary_weights).collect();
+    let primary = if lowered.contains('\u{306}') {
+        // "й" and "ў" are letters of their own, not "и" and "у" with an accent.
+        lowered
+            .replace("и\u{306}", "й")
+            .replace("у\u{306}", "ў")
+            .chars()
+            .flat_map(primary_weights)
+            .collect()
+    } else {
+        lowered.chars().flat_map(primary_weights).collect()
+    };
     (primary, lowered)
 }
 
@@ -423,6 +451,23 @@ mod tests {
         assert_eq!(compare_names("Ștefan", "Tudor"), Ordering::Less);
         assert_eq!(compare_names("Італія", "Канада"), Ordering::Less);
         assert_eq!(compare_names("Єгипет", "Жовква"), Ordering::Less);
+    }
+
+    #[test]
+    fn decomposed_accents_sort_like_precomposed_ones() {
+        assert_eq!(
+            compare_names("E\u{301}valuation", "Eagle"),
+            Ordering::Greater
+        );
+        assert_eq!(compare_names("U\u{308}bersicht", "Uber"), Ordering::Greater);
+        assert_eq!(compare_names("İstanbul", "Ibiza"), Ordering::Greater);
+        assert_eq!(compare_names("и\u{306}од", "Иван"), Ordering::Greater);
+        assert_eq!(compare_names("и\u{306}од", "Канада"), Ordering::Less);
+        assert_eq!(compare_names("у\u{306}лада", "уб"), Ordering::Greater);
+        assert_eq!(compare_names("か\u{3099}i", "かa"), Ordering::Greater);
+        let mut names = ["Zoé", "E\u{301}lodie", "Eagle", "Élodie"];
+        names.sort_by_cached_key(|name| name_sort_key(name));
+        assert_eq!(names, ["Eagle", "E\u{301}lodie", "Élodie", "Zoé"]);
     }
 
     #[test]
