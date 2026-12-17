@@ -243,6 +243,12 @@ pub struct Composer {
     mouse_selecting: bool,
     link_editor: Option<LinkEditor>,
     composer_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// The draft wrapped, so its actions sit below it until it's cleared.
+    wrapped: bool,
+    /// A new draft was loaded; the input's height is still the old one's.
+    wrap_unmeasured: bool,
+    /// Whether the input fit on one line at the last paint.
+    painted_single_line: Rc<Cell<bool>>,
     tray: AttachmentTray,
     uploads: HashMap<u64, UploadHandle>,
     demo_failed: HashSet<u64>,
@@ -404,6 +410,9 @@ impl Composer {
             mouse_selecting: false,
             link_editor: None,
             composer_bounds: Rc::new(Cell::new(None)),
+            wrapped: false,
+            wrap_unmeasured: false,
+            painted_single_line: Rc::new(Cell::new(true)),
             tray: AttachmentTray::default(),
             uploads: HashMap::new(),
             demo_failed: HashSet::new(),
@@ -725,6 +734,8 @@ impl Composer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.wrapped = false;
+        self.wrap_unmeasured = true;
         let end = draft.text().len();
         self.input.update(cx, |state, cx| {
             state.set_value(content, window, cx);

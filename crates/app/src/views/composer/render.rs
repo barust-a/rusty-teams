@@ -68,6 +68,15 @@ pub(super) fn looks_like_url(text: &str) -> bool {
 }
 
 impl Composer {
+    fn single_line(&self, cx: &App) -> bool {
+        fits_one_line(self.input.read(cx))
+    }
+
+    /// Sticky until the draft is cleared, so the layout can't flip at the wrap point.
+    fn keeps_wrapped(&self, single_line: bool) -> bool {
+        (self.wrapped || !single_line) && !self.draft.is_blank()
+    }
+
     fn copy_or_cut(&mut self, cut: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.side_input_focused(window, cx) || self.link_editor.is_some() {
             return;
@@ -420,8 +429,12 @@ impl Render for Composer {
             .lines()
             .iter()
             .any(|kind| matches!(kind, LineKind::Code(_)));
+        if !std::mem::take(&mut self.wrap_unmeasured) {
+            self.wrapped = self.keeps_wrapped(self.single_line(cx));
+        }
         let stacked = !post_layout
             && (below_code
+                || self.wrapped
                 || self
                     .composer_bounds
                     .get()
@@ -554,12 +567,9 @@ impl Render for Composer {
                 .child(notice.to_owned())
         });
         let composer_bounds = self.composer_bounds.clone();
-        let single_line = {
-            let state = self.input.read(cx);
-            state
-                .line_height()
-                .is_none_or(|line_height| state.input_bounds().size.height < line_height * 2.)
-        };
+        let (wrap_input, painted_single_line) =
+            (self.input.clone(), self.painted_single_line.clone());
+        let single_line = self.single_line(cx);
         let (inset, top, bottom) = if self.inline {
             (0., 0., 0.)
         } else {
@@ -950,10 +960,14 @@ impl Render for Composer {
                             })
                             .child(
                                 canvas(
-                                    move |bounds, window, _| {
+                                    move |bounds, window, cx| {
                                         let previous = composer_bounds.replace(Some(bounds));
+                                        // A wrap only grows the input, which doesn't re-render.
+                                        let single_line = fits_one_line(wrap_input.read(cx));
                                         if previous.map(|previous| previous.size.width)
                                             != Some(bounds.size.width)
+                                            || painted_single_line.replace(single_line)
+                                                != single_line
                                         {
                                             window.refresh();
                                         }
@@ -1031,4 +1045,10 @@ impl Render for Composer {
             )
             .children(self.render_paste_hint())
     }
+}
+
+fn fits_one_line(state: &TextareaState) -> bool {
+    state
+        .line_height()
+        .is_none_or(|line_height| state.input_bounds().size.height < line_height * 2.)
 }

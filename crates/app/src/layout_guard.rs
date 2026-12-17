@@ -5178,6 +5178,38 @@ mod frames {
     }
 
     #[gpui_kit::test]
+    fn a_wrapped_draft_takes_the_full_width_with_the_buttons_below(cx: &mut TestAppContext) {
+        let (handle, _) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.), px(800.)));
+        collect(&mut visual, Some(COMPOSER_SEND_TAG));
+        let input = visual.debug_bounds(COMPOSER_INPUT_TAG).expect("input");
+        let send = visual.debug_bounds(COMPOSER_SEND_TAG).expect("send button");
+        visual.simulate_click(point(input.center().x, send.center().y), Default::default());
+        visual.simulate_keystrokes(&["w o r d s space"; 60].join(" "));
+        collect(&mut visual, Some(COMPOSER_SEND_TAG));
+        let input = visual.debug_bounds(COMPOSER_INPUT_TAG).expect("input");
+        let actions = visual.debug_bounds(COMPOSER_ACTIONS_TAG).expect("actions");
+        let send = visual.debug_bounds(COMPOSER_SEND_TAG).expect("send button");
+        assert!(
+            actions.top() >= input.bottom() - px(TOLERANCE),
+            "actions {actions:?} must sit below the wrapped input {input:?}"
+        );
+        assert!(
+            input.right() >= send.right() - px(TOLERANCE),
+            "the wrapped input {input:?} must reach the send button's edge {send:?}"
+        );
+        visual.simulate_keystrokes("secondary-a backspace");
+        collect(&mut visual, Some(COMPOSER_SEND_TAG));
+        let input = visual.debug_bounds(COMPOSER_INPUT_TAG).expect("input");
+        let actions = visual.debug_bounds(COMPOSER_ACTIONS_TAG).expect("actions");
+        assert!(
+            actions.top() < input.bottom() && actions.left() >= input.right() - px(TOLERANCE),
+            "a cleared draft puts the actions {actions:?} back beside the input {input:?}"
+        );
+    }
+
+    #[gpui_kit::test]
     fn the_format_bar_divider_runs_edge_to_edge_inside_the_composer(cx: &mut TestAppContext) {
         const FORMAT_TAGS: [&str; 6] = [
             COMPOSER_BOX_TAG,
