@@ -26,7 +26,7 @@ pub mod view_actions;
 
 pub use app_call_model::{
     agenda, background, bubbles, calendar_list, calendar_now, calendar_prefs, caption_style, demo,
-    end_screen, fullscreen, health, media, mic, model, options_dialog, people, preview,
+    end_screen, fullscreen, hands, health, media, mic, model, options_dialog, people, preview,
     record_rights, recording_menu, report, ring, share_view, side_panel, slot_select, stage_layout,
     stage_split, transcript, view_settings, week_grid,
 };
@@ -44,6 +44,7 @@ pub use bubbles::{BUBBLE_SHOWN, shown_bubbles};
 pub use caption_style::{CaptionPosition, CaptionSize};
 pub use demo::DemoScene;
 pub use features::TransferCandidate;
+pub use hands::HAND_WAVE;
 pub use health::{HealthBanner, level_text, media_text, network_rows, transport_text};
 pub use history::CallRow;
 pub use launcher::CallLauncher;

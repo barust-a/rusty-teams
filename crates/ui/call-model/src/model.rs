@@ -16,6 +16,7 @@ use tokio::sync::mpsc::UnboundedSender;
 use super::background::BackgroundPick;
 use super::bubbles::ChatBubble;
 use super::fullscreen::FullscreenState;
+use super::hands::HandWaves;
 use super::health::{HealthBanner, HealthState};
 use super::options_dialog::OptionsDialog;
 use super::pictures::CallPictures;
@@ -32,6 +33,8 @@ pub const ECHO_NAME: &str = "Teams echo";
 pub const ECHO_MRI: &str = calling::signaling::ECHO_BOT_MRI;
 const ORGID_PREFIX: &str = "8:orgid:";
 const BOT_PREFIX: &str = "28:";
+/// Stands for the own hand among the people who raised theirs.
+const OWN_HAND: &str = "own";
 const AVATAR_SHARE: f32 = 0.42;
 const MIN_AVATAR: f32 = 32.;
 const MAX_AVATAR: f32 = 96.;
@@ -320,6 +323,7 @@ pub struct CallModel {
     pub last_sample: Option<StatsSample>,
     pub share_sound: bool,
     pub own_hand: Option<u64>,
+    hand_waves: HandWaves,
     pub own_spotlight: Option<u64>,
     pub organizer: bool,
     pub own_role: Option<MeetingRole>,
@@ -395,6 +399,7 @@ impl CallModel {
             last_sample: None,
             share_sound: false,
             own_hand: None,
+            hand_waves: HandWaves::default(),
             own_spotlight: None,
             organizer: false,
             own_role: None,
@@ -524,6 +529,7 @@ impl CallModel {
             CallUpdate::Progress(progress) => self.progress = Some(progress),
             CallUpdate::Roster(entries) => {
                 self.apply_roster(&entries);
+                self.note_raised_hands();
                 self.refresh_layout(Instant::now());
             }
             CallUpdate::Speakers(mris) => {
@@ -555,7 +561,7 @@ impl CallModel {
                 }
             }
             CallUpdate::ShareSound(active) => self.share_sound = active,
-            CallUpdate::OwnHand(rank) => self.own_hand = rank,
+            CallUpdate::OwnHand(rank) => self.set_own_hand(rank),
             CallUpdate::Reaction { mri, reaction } => {
                 self.note_reaction(mri, reaction, Instant::now())
             }
@@ -695,6 +701,27 @@ impl CallModel {
 
     pub fn own_chip(&self, now: Instant) -> Option<&ReactionChip> {
         self.chip_of(self.own_mri.as_deref()?, now)
+    }
+
+    pub fn set_own_hand(&mut self, rank: Option<u64>) {
+        self.own_hand = rank;
+        self.note_raised_hands();
+    }
+
+    fn note_raised_hands(&mut self) {
+        let others = self.tiles.iter().filter(|tile| tile.hand.is_some());
+        let raised = others
+            .map(|tile| tile.mri.as_str())
+            .chain(self.own_hand.map(|_| OWN_HAND));
+        self.hand_waves.note(raised, Instant::now());
+    }
+
+    pub fn hand_waving_since(&self, mri: &str, now: Instant) -> Option<Instant> {
+        self.hand_waves.waving_since(mri, now)
+    }
+
+    pub fn own_hand_waving_since(&self, now: Instant) -> Option<Instant> {
+        self.hand_waves.waving_since(OWN_HAND, now)
     }
 
     pub fn hand_position(&self, rank: u64) -> usize {
@@ -2129,6 +2156,26 @@ mod tests {
             .map(|tile| tile.name.as_str())
             .collect();
         assert_eq!(strip, vec!["Cy", "Bo", "Ana"]);
+    }
+
+    #[test]
+    fn a_hand_that_stays_up_does_not_wave_again() {
+        let mut model = meeting_with_me();
+        let roster = CallUpdate::Roster(vec![raised("8:orgid:b", "Bo", 9)]);
+        model.apply(roster.clone());
+        model.set_own_hand(Some(u64::MAX));
+        let now = Instant::now();
+        let waves = (
+            model.hand_waving_since("8:orgid:b", now),
+            model.own_hand_waving_since(now),
+        );
+        assert!(waves.0.is_some() && waves.1.is_some());
+        model.apply(roster);
+        model.apply(CallUpdate::OwnHand(Some(12)));
+        assert_eq!(model.hand_waving_since("8:orgid:b", now), waves.0);
+        assert_eq!(model.own_hand_waving_since(now), waves.1);
+        model.set_own_hand(None);
+        assert_eq!(model.own_hand_waving_since(now), None);
     }
 
     #[test]

@@ -18,6 +18,7 @@ use super::call_record::{record_items, transcript_and_settings_items};
 use super::call_toolbar::{split_chevron, tool_face, tool_trigger};
 use super::call_view::{BANNER_HEIGHT, MUTE_BADGE_INSET, MUTE_BADGE_SIZE};
 use super::camera_menu::{CameraMenu, MENU_WIDTH, background_items};
+use super::hand_badge::{RaisedHand, hand_badge};
 use super::widgets::{Corner, corner_badge, count_badge, icon};
 use crate::app_state::AppState;
 use crate::call::{CAPTION_SHOWN, CallModel, CaptionPosition, Focus, contain_size};
@@ -799,7 +800,7 @@ pub fn render_focus_stage(
     let call = state.call.as_ref()?;
     let model = &call.model;
     let me = state.directory.me.as_ref();
-    let (name, user_id, speaking, muted, key, caption) = if focus.own {
+    let (name, user_id, speaking, muted, key, caption, hand) = if focus.own {
         (
             tr("common.you"),
             me.map(|person| person.user_id.clone()),
@@ -807,6 +808,7 @@ pub fn render_focus_stage(
             model.muted,
             VideoKey::LocalCamera,
             None,
+            RaisedHand::own(model, now),
         )
     } else {
         let tile = model.tiles.iter().find(|tile| tile.mri == focus.mri)?;
@@ -817,6 +819,7 @@ pub fn render_focus_stage(
             tile.muted,
             VideoKey::Person(tile.mri.clone()),
             model.tile_caption(tile),
+            RaisedHand::of(model, tile, now),
         )
     };
     let image: Option<Arc<RenderImage>> =
@@ -873,6 +876,8 @@ pub fn render_focus_stage(
                 .top(px(12.))
                 .left(px(12.))
                 .gap(px(6.))
+                .items_center()
+                .children(hand.map(|hand| hand_badge(&hand, false)))
                 .when(focus.spotlight, |chips| chips.child(spotlight_chip()))
                 .when(focus.pinned, |chips| chips.child(pin_chip())),
         )

@@ -1414,7 +1414,7 @@ impl AppState {
             return;
         };
         let raised = call.model.own_hand.is_none();
-        call.model.own_hand = raised.then_some(u64::MAX);
+        call.model.set_own_hand(raised.then_some(u64::MAX));
         self.send_call_command(CallCommand::SetHand(raised));
         if raised {
             self.raise_notice(tr("calls.notice.hand_raised"), None, cx);

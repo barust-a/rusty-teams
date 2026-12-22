@@ -39,6 +39,7 @@ use super::call_toolbar::{
 };
 use super::call_view_menu::{menu_switch, switch_item, view_button};
 use super::camera_menu::{CameraMenu, MENU_WIDTH};
+use super::hand_badge::{RaisedHand, hand_badge};
 use super::shortcuts::{PUSH_TO_TALK_LABEL, keys_for_label};
 use super::title_bar::TITLE_BAR_HEIGHT;
 use super::widgets::{Corner, corner_badge, count_badge, icon};
@@ -70,6 +71,8 @@ const COMPACT_PLATE_BELOW: f32 = 200.;
 /// The badge row (8 + 24 px) above a compact name plate (22 + 4 px), 4 px apart, rounded up for
 /// the plate's text. A shorter tile carries its badges inside the name plate.
 const BADGES_ABOVE_PLATE_MIN: f32 = 64.;
+/// In a narrower tile the badge row reaches the avatar, so it takes the small badges.
+const COMPACT_BADGES_BELOW: f32 = 160.;
 const NAME_PLATE_NAME: &str = "call/name-plate/name";
 const NAME_PLATE_CAPTION: &str = "call/name-plate/caption";
 /// Gap between an avatar and the name below it.
@@ -121,52 +124,11 @@ fn is_emoji_glyph(glyph: &str) -> bool {
 
 #[derive(Default)]
 struct TileExtras {
-    hand: Option<usize>,
-    own: bool,
+    hand: Option<RaisedHand>,
     reaction: Option<(Reaction, u64)>,
     spotlight: bool,
     pinned: bool,
     fitted: bool,
-}
-
-fn hand_badge(position: usize, own: bool) -> Div {
-    h_flex()
-        .flex_none()
-        .h(px(24.))
-        .px(px(8.))
-        .gap(px(4.))
-        .items_center()
-        .rounded_full()
-        .bg(theme::amber())
-        .text_color(hsla(0., 0., 0.08, 1.))
-        .text_size(px(12.))
-        .font_weight(FontWeight::SEMIBOLD)
-        .child(if own {
-            tr("calls.chrome.hand_raised")
-        } else {
-            tr_with(
-                "calls.chrome.hand_position",
-                &[("position", &position.to_string())],
-            )
-        })
-}
-
-/// As in the People panel: the hand icon and the position, without the word.
-fn compact_hand_badge(position: usize, own: bool) -> Div {
-    let text = hsla(0., 0., 0.08, 1.);
-    h_flex()
-        .flex_none()
-        .h(px(16.))
-        .px(px(5.))
-        .gap(px(3.))
-        .items_center()
-        .rounded_full()
-        .bg(theme::amber())
-        .text_color(text)
-        .text_size(px(11.))
-        .font_weight(FontWeight::SEMIBOLD)
-        .child(icon(IconName::Hand, 11., text))
-        .when(!own, |badge| badge.child(position.to_string()))
 }
 
 /// Spotlight or pin inside a name plate: the chip's icon without its label.
@@ -223,13 +185,7 @@ fn badges(extras: &TileExtras, compact: bool) -> Option<Div> {
             .flex_none()
             .gap(px(if compact { 4. } else { 6. }))
             .items_center()
-            .children(extras.hand.map(|position| {
-                if compact {
-                    compact_hand_badge(position, extras.own)
-                } else {
-                    hand_badge(position, extras.own)
-                }
-            }))
+            .children(extras.hand.as_ref().map(|hand| hand_badge(hand, compact)))
             .when(extras.spotlight, |row| {
                 row.child(if compact {
                     compact_focus_chip(IconName::Star, theme::amber(), dark)
@@ -248,7 +204,8 @@ fn badges(extras: &TileExtras, compact: bool) -> Option<Div> {
 }
 
 fn tile_overlays(size: TileSize, extras: &TileExtras) -> Vec<AnyElement> {
-    let badges = badges(extras, false)
+    let compact = size.width < COMPACT_BADGES_BELOW;
+    let badges = badges(extras, compact)
         .filter(|_| badges_above_plate(size))
         .map(|row| row.absolute().top(px(8.)).left(px(8.)).into_any_element());
     let reaction = extras
@@ -1424,8 +1381,7 @@ pub(super) fn plain_person_tile(
     now: Instant,
 ) -> AnyElement {
     let extras = TileExtras {
-        hand: remote.hand.map(|rank| model.hand_position(rank)),
-        own: false,
+        hand: RaisedHand::of(model, remote, now),
         reaction: model
             .chip_of(&remote.mri, now)
             .map(|chip| (chip.reaction.clone(), chip.serial)),
@@ -1516,8 +1472,7 @@ pub(super) fn plain_own_tile(
 ) -> AnyElement {
     let own_mri = model.own_mri.as_deref().unwrap_or_default();
     let extras = TileExtras {
-        hand: model.own_hand.map(|rank| model.hand_position(rank)),
-        own: true,
+        hand: RaisedHand::own(model, now),
         reaction: model
             .own_chip(now)
             .map(|chip| (chip.reaction.clone(), chip.serial)),
@@ -2093,7 +2048,9 @@ mod tests {
         name_fits_below_avatar, name_plate_metrics, push_to_talk_hint, share_switch_items,
     };
     use crate::app_state::{AppState, Mode};
+    use crate::call::{CallModel, Tile};
     use crate::views::call_window::{CALL_WINDOW_MIN_SIZE, CALL_WINDOW_SIZE};
+    use crate::views::hand_badge::{HAND_BADGE, RaisedHand};
     use crate::views::shortcuts::{PUSH_TO_TALK_LABEL, keys_for_label};
     use crate::views::title_bar::TITLE_BAR_HEIGHT;
 
@@ -2143,6 +2100,69 @@ mod tests {
                     size(px(tile.width - 4.), px(tile.height - 4.)),
                     "{width}x{height}"
                 );
+            }
+        }
+    }
+
+    struct HandTile {
+        model: CallModel,
+        size: TileSize,
+    }
+
+    impl gpui_kit::Render for HandTile {
+        fn render(
+            &mut self,
+            _: &mut gpui_kit::Window,
+            _: &mut gpui_kit::Context<Self>,
+        ) -> impl gpui_kit::IntoElement {
+            use gpui_kit::{InteractiveElement as _, IntoElement as _, Styled as _, div, px};
+            let avatar = div()
+                .size(px(self.size.avatar))
+                .debug_selector(|| "avatar".into())
+                .into_any_element();
+            let now = std::time::Instant::now();
+            let hand = match self.model.tiles.first() {
+                Some(tile) => RaisedHand::of(&self.model, tile, now),
+                None => RaisedHand::own(&self.model, now),
+            };
+            let extras = super::TileExtras {
+                hand,
+                ..Default::default()
+            };
+            super::tile(self.size, avatar, "Ada", false, true, None, &extras)
+        }
+    }
+
+    fn call_with_raised_hand(own: bool) -> CallModel {
+        let mut model = CallModel::meeting("Standup", false);
+        if own {
+            model.set_own_hand(Some(1));
+        } else {
+            let mut tile = Tile::invited("8:orgid:ada", "Ada");
+            tile.hand = Some(1);
+            model.tiles.push(tile);
+        }
+        model
+    }
+
+    /// The words "Hand raised" ran over the avatar in a small gallery.
+    #[gpui_kit::test]
+    fn a_raised_hand_stays_clear_of_the_avatar(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::apply(cx);
+        });
+        for own in [true, false] {
+            for width in [115., 159., 160., 220., 640.] {
+                let size = TileSize::sixteen_by_nine(width);
+                assert!(badges_above_plate(size));
+                let model = call_with_raised_hand(own);
+                let (_, cx) = cx.add_window_view(|_, _| HandTile { model, size });
+                cx.run_until_parked();
+                cx.update(|window, cx| window.draw(cx).clear(cx));
+                let badge = cx.debug_bounds(HAND_BADGE).unwrap();
+                let avatar = cx.debug_bounds("avatar").unwrap();
+                assert!(badge.right() < avatar.left(), "{width} {own}: {badge:?}");
             }
         }
     }

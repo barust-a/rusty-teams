@@ -17,6 +17,7 @@ pub mod call_view;
 pub mod call_view_menu;
 pub mod call_window;
 pub mod calls_page;
+pub mod hand_badge;
 pub mod prejoin_view;
 pub mod share_bar;
 pub mod transfer_picker;
