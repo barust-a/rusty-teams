@@ -956,8 +956,9 @@ mod tests {
     use gpui_kit::test::TestWindowExt as _;
     use gpui_kit::{
         AnyWindowHandle, AppContext as _, Bounds, Context, HighlightStyle, IntoElement, Modifiers,
-        MouseButton, ParentElement as _, Pixels, Point, Render, Styled as _, TestAppContext,
-        VisualTestContext, Window, WindowBounds, WindowOptions, div, point, px, size,
+        MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels,
+        PlatformInput, Point, Render, Styled as _, TestAppContext, VisualTestContext, Window,
+        WindowBounds, WindowOptions, div, point, px, size,
     };
 
     use super::{
@@ -1308,6 +1309,68 @@ mod tests {
             })
             .unwrap();
         assert_eq!(selected, TEXT);
+        assert_eq!(cx.opened_url(), None);
+    }
+
+    fn selected_by_word_drag(
+        handle: AnyWindowHandle,
+        (from, to): (f32, f32),
+        cx: &mut TestAppContext,
+    ) -> String {
+        let [from, to] = [from, to].map(|x| point(px(x), px(8.)));
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            let press = MouseDownEvent {
+                button: MouseButton::Left,
+                position: from,
+                click_count: 2,
+                ..Default::default()
+            };
+            window.dispatch_event(PlatformInput::MouseDown(press), cx);
+            let drag = MouseMoveEvent {
+                position: to,
+                pressed_button: Some(MouseButton::Left),
+                ..Default::default()
+            };
+            window.dispatch_event(PlatformInput::MouseMove(drag), cx);
+            window.render_frame(cx);
+            let release = MouseUpEvent {
+                button: MouseButton::Left,
+                position: to,
+                click_count: 2,
+                ..Default::default()
+            };
+            window.dispatch_event(PlatformInput::MouseUp(release), cx);
+            window.render_frame(cx);
+            TextSelection::selected_text(window, cx)
+        })
+        .unwrap()
+    }
+
+    #[gpui_kit::test]
+    fn dragging_after_a_double_click_selects_whole_words_across_fragments(cx: &mut TestAppContext) {
+        let handle = mount(cx);
+        let mut words: Vec<(f32, String)> = Vec::new();
+        for x in (0..200).map(|x| x as f32 * 2. + 1.) {
+            let word = selected_by_word_drag(handle, (x, x), cx);
+            if !word.is_empty() && words.last().is_none_or(|(_, last)| *last != word) {
+                words.push((x, word));
+            }
+        }
+        assert_eq!(
+            words.iter().map(|(_, word)| word).collect::<Vec<_>>(),
+            ["H", "2", "O", "big", "link", "end"]
+        );
+        for (from, held) in &words {
+            for (to, reached) in &words {
+                let [held, reached] = [held, reached].map(|word| {
+                    let start = TEXT.find(word.as_str()).unwrap();
+                    start..start + word.len()
+                });
+                let expected = &TEXT[held.start.min(reached.start)..held.end.max(reached.end)];
+                assert_eq!(selected_by_word_drag(handle, (*from, *to), cx), expected);
+            }
+        }
         assert_eq!(cx.opened_url(), None);
     }
 

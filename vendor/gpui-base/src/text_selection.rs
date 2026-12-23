@@ -1,8 +1,9 @@
 use std::{
+    cmp::Ordering,
     collections::HashMap,
     ops::Range,
     rc::Rc,
-    sync::atomic::{AtomicU64, Ordering},
+    sync::atomic::{AtomicU64, Ordering as AtomicOrdering},
 };
 
 use gpui::{
@@ -31,7 +32,7 @@ impl TextSelectionScopeId {
     pub fn new() -> Self {
         static NEXT_SCOPE_ID: AtomicU64 = AtomicU64::new(1);
         let value = NEXT_SCOPE_ID
-            .try_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
+            .try_update(AtomicOrdering::Relaxed, AtomicOrdering::Relaxed, |value| {
                 value.checked_add(1)
             })
             .expect("text selection scope identifiers exhausted");
@@ -453,15 +454,7 @@ fn project_ranges(
             .iter()
             .map(|run| {
                 let place = |endpoint: TextSelectionEndpoint| {
-                    let is_alone = !shares_its_rows(run, runs)
-                        && endpoint
-                            .entity_id()
-                            .is_none_or(|id| Some(id) == participant);
-                    if is_alone {
-                        BesideRun::FollowsDirection
-                    } else {
-                        BesideRun::FollowsLayout
-                    }
+                    beside_run(run, runs, participant, endpoint.entity_id())
                 };
                 selection_range_for_run(
                     run,
@@ -487,6 +480,20 @@ fn shares_its_rows(run: &TextSelectionRun, runs: &[TextSelectionRun]) -> bool {
 enum BesideRun {
     FollowsDirection,
     FollowsLayout,
+}
+
+/// How a point next to `run`, which belongs to `participant`, counts when `owner` holds it.
+fn beside_run(
+    run: &TextSelectionRun,
+    runs: &[TextSelectionRun],
+    participant: Option<EntityId>,
+    owner: Option<EntityId>,
+) -> BesideRun {
+    if !shares_its_rows(run, runs) && owner.is_none_or(|id| Some(id) == participant) {
+        BesideRun::FollowsDirection
+    } else {
+        BesideRun::FollowsLayout
+    }
 }
 
 fn reordered_caret_index(
@@ -597,10 +604,40 @@ fn points_for_multi_click(
     click_count: usize,
 ) -> Option<(Point<Pixels>, Point<Pixels>)> {
     let run = runs.iter().find(|run| run.bounds.contains(&position))?;
+    unit_points(
+        run,
+        run.layout.index_for_position(position).ok()?,
+        click_count,
+    )
+}
+
+/// The word or line a drag after a multi-click has reached. Beside a line is still on it.
+fn points_for_multi_click_drag(
+    run: &TextSelectionRun,
+    position: Point<Pixels>,
+    click_count: usize,
+) -> Option<(Point<Pixels>, Point<Pixels>)> {
+    // `index_for_position` counts the edge between two lines to the upper one.
+    let edge = px(0.1);
+    let y = (position.y + edge).min(run.bounds.bottom() - edge);
+    let position = point(position.x, y);
+    let offset = match run.layout.index_for_position(position) {
+        Ok(offset) => offset,
+        Err(nearest) if click_count >= 3 => nearest,
+        Err(_) => return None,
+    };
+    unit_points(run, offset, click_count)
+}
+
+/// The two ends of the word or line at `offset`, in the middle of their rows.
+fn unit_points(
+    run: &TextSelectionRun,
+    offset: usize,
+    click_count: usize,
+) -> Option<(Point<Pixels>, Point<Pixels>)> {
     if run.text.len() != run.layout.len() {
         return None;
     }
-    let offset = run.layout.index_for_position(position).ok()?;
     let range = match click_count {
         2 => word_range_at(&run.text, offset)?,
         3.. => line_range_at(&run.text, offset),
@@ -609,12 +646,87 @@ fn points_for_multi_click(
     if range.is_empty() {
         return None;
     }
-    if let Some([start, end]) = run.layout.reordered_selection_points(range.clone()) {
-        return Some((start, end));
+    let [start, end] = match run.layout.reordered_selection_points(range.clone()) {
+        Some(ends) => ends,
+        None => [
+            run.layout.position_for_index(range.start)?,
+            run.layout.position_for_index(range.end)?,
+        ],
+    };
+    let half_row = point(px(0.), run.layout.line_height() / 2.);
+    Some((start + half_row, end + half_row))
+}
+
+/// The run at the height of `position` that is closest to it, and how far it is. With `clip` only
+/// what shows inside it counts.
+fn nearest_run_on_row(
+    runs: &[TextSelectionRun],
+    position: Point<Pixels>,
+    clip: Option<Bounds<Pixels>>,
+) -> Option<((Pixels, bool), &TextSelectionRun)> {
+    runs.iter()
+        .filter_map(|run| {
+            let bounds = clip.map_or(run.bounds, |clip| run.bounds.intersect(&clip));
+            let is_on_row = bounds.left() < bounds.right()
+                && bounds.top() <= position.y
+                && position.y < bounds.bottom();
+            is_on_row.then(|| (distance_beside(bounds, position), run))
+        })
+        .min_by_key(|(distance, _)| *distance)
+}
+
+/// How far `position` is to the side of `bounds`. On the edge of two runs the right one is closer.
+fn distance_beside(bounds: Bounds<Pixels>, position: Point<Pixels>) -> (Pixels, bool) {
+    let distance = (bounds.left() - position.x).max(position.x - bounds.right());
+    (distance.max(px(0.)), position.x >= bounds.right())
+}
+
+/// The same place in the window, but for rounding.
+fn is_same_place(a: Point<Pixels>, b: Point<Pixels>) -> bool {
+    (a.x - b.x).abs() < px(0.5) && (a.y - b.y).abs() < px(0.5)
+}
+
+/// Where a drag has reached in reading order against the held word or line, both from their
+/// start to their end.
+fn order_to_held(
+    run: &TextSelectionRun,
+    beside: BesideRun,
+    reached: (Point<Pixels>, Point<Pixels>),
+    held: (Point<Pixels>, Point<Pixels>),
+) -> Ordering {
+    if is_same_place(reached.0, held.0) && is_same_place(reached.1, held.1) {
+        return Ordering::Equal;
     }
+    let (is_before, is_after) = reordered_order(run, beside, reached, held).unwrap_or_else(|| {
+        let half_row = run.layout.line_height() / 2.;
+        let is_left_or_above = |a: Point<Pixels>, b: Point<Pixels>| {
+            a.y < b.y - half_row || (a.y < b.y + half_row && a.x < b.x)
+        };
+        (
+            is_left_or_above(reached.0, held.0),
+            is_left_or_above(held.1, reached.1),
+        )
+    });
+    if is_before {
+        Ordering::Less
+    } else if is_after {
+        Ordering::Greater
+    } else {
+        Ordering::Equal
+    }
+}
+
+/// Whether a drag has reached text before and after the held one, in text with a right-to-left line.
+fn reordered_order(
+    run: &TextSelectionRun,
+    beside: BesideRun,
+    reached: (Point<Pixels>, Point<Pixels>),
+    held: (Point<Pixels>, Point<Pixels>),
+) -> Option<(bool, bool)> {
+    let caret = |point| reordered_caret_index(run, (point, beside));
     Some((
-        run.layout.position_for_index(range.start)?,
-        run.layout.position_for_index(range.end)?,
+        caret(reached.0)? <= caret(held.0)?,
+        caret(reached.1)? >= caret(held.1)?,
     ))
 }
 
@@ -1111,6 +1223,25 @@ struct SelectionEndpoint {
 }
 
 impl SelectionEndpoint {
+    /// An end on the text of `participant`, at a point in the window.
+    fn on_text(
+        participant: &Entity<SelectableTextState>,
+        registration: &TextSelectionRegistration,
+        window_point: Point<Pixels>,
+        cx: &App,
+    ) -> Self {
+        let point = window_point - registration.bounds.origin - registration.scroll_offset;
+        let resolver = participant.read(cx).content_key_resolver.clone();
+        Self {
+            participant: Some(participant.downgrade()),
+            point,
+            inside: true,
+            inside_text: true,
+            content_key: None,
+            content_key_resolver: resolver.map(|resolver| (resolver, point)),
+        }
+    }
+
     fn snapshot(&self) -> TextSelectionEndpoint {
         let snapshot = TextSelectionEndpoint::new(self.entity_id(), self.point);
         if let Some(content_key) = self.content_key {
@@ -1140,6 +1271,23 @@ impl SelectionEndpoint {
             .map(|participant| participant.entity_id())
     }
 }
+
+/// The word or line a multi-click selected. While the button stays down, the selection grows
+/// from it by whole words or lines.
+struct HeldUnit {
+    click_count: usize,
+    /// The pointer is still on it, so the hand may only have trembled during the click.
+    is_under_pointer: bool,
+    start: SelectionEndpoint,
+    end: SelectionEndpoint,
+}
+
+/// A run with the text it belongs to.
+type FoundRun<'a> = (
+    Entity<SelectableTextState>,
+    &'a TextSelectionRegistration,
+    TextSelectionRun,
+);
 
 /// What a long press left behind: the handles and the edit menu.
 ///
@@ -1199,6 +1347,7 @@ struct WindowSelectionState {
     cursor: Option<SelectionEndpoint>,
     pending_extension_anchor: Option<SelectionEndpoint>,
     is_selecting: bool,
+    held_unit: Option<HeldUnit>,
     did_hit_text: bool,
     frame_generation: u64,
     last_sequence: u64,
@@ -1450,6 +1599,7 @@ impl WindowSelectionState {
     /// Ends the current gesture and keeps its selection visible.
     pub fn end(&mut self, cx: &mut App) {
         self.pending_extension_anchor = None;
+        self.held_unit = None;
         if !self.is_selecting {
             return;
         }
@@ -1476,6 +1626,7 @@ impl WindowSelectionState {
         self.cursor = None;
         self.pending_extension_anchor = None;
         self.is_selecting = false;
+        self.held_unit = None;
         self.did_hit_text = false;
         if self.touch.reset() {
             self.touch_changed(cx);
@@ -1602,6 +1753,7 @@ impl WindowSelectionState {
         self.cursor = None;
         self.pending_extension_anchor = None;
         self.is_selecting = false;
+        self.held_unit = None;
         self.did_hit_text = false;
         if self.touch.reset() {
             self.touch_changed(cx);
@@ -1785,21 +1937,8 @@ impl WindowSelectionState {
                 point(end.x - inset, end.y + last.layout.line_height() / 2.),
             )
         };
-        let content_key_resolver = participant.read(cx).content_key_resolver.clone();
-        let to_endpoint = |window_point: Point<Pixels>| {
-            let content_point =
-                window_point - registration.bounds.origin - registration.scroll_offset;
-            SelectionEndpoint {
-                participant: Some(participant.downgrade()),
-                point: content_point,
-                inside: true,
-                inside_text: true,
-                content_key: None,
-                content_key_resolver: content_key_resolver
-                    .clone()
-                    .map(|resolver| (resolver, content_point)),
-            }
-        };
+        let to_endpoint =
+            |point| SelectionEndpoint::on_text(&participant, &registration, point, cx);
         self.anchor = Some(to_endpoint(anchor));
         self.cursor = Some(to_endpoint(cursor));
         self.did_hit_text = true;
@@ -1940,29 +2079,130 @@ impl WindowSelectionState {
         let Some(registration) = self.participants.get(&participant.entity_id()) else {
             return;
         };
-        let content_key_resolver = participant.read(cx).content_key_resolver.clone();
-        let to_endpoint = |point: Point<Pixels>| {
-            let content_point = point
-                - registration.registration.bounds.origin
-                - registration.registration.scroll_offset;
-            SelectionEndpoint {
-                participant: Some(participant.downgrade()),
-                point: content_point,
-                inside: true,
-                inside_text: true,
-                content_key: None,
-                content_key_resolver: content_key_resolver
-                    .clone()
-                    .map(|resolver| (resolver, content_point)),
-            }
-        };
-        self.anchor = Some(to_endpoint(anchor));
-        self.cursor = Some(to_endpoint(cursor));
+        let registration = &registration.registration;
+        let to_endpoint = |point| SelectionEndpoint::on_text(&participant, registration, point, cx);
+        let (anchor, cursor) = (to_endpoint(anchor), to_endpoint(cursor));
+        self.anchor = Some(anchor);
+        self.cursor = Some(cursor);
         self.did_hit_text = true;
         self.is_selecting = false;
         participant.update(cx, |state, cx| state.focus(window, cx));
         self.publish_snapshots(cx);
         self.primary_selection_pending = true;
+    }
+
+    /// Lets a drag extend what a multi-click just selected. A press on no text selects nothing.
+    fn hold_selected_unit(&mut self, click_count: usize, cx: &mut App) {
+        let (Some(start), Some(end)) = (self.anchor.clone(), self.cursor.clone()) else {
+            return;
+        };
+        self.held_unit = Some(HeldUnit {
+            click_count,
+            is_under_pointer: true,
+            start,
+            end,
+        });
+        self.is_selecting = true;
+        self.publish_snapshots(cx);
+    }
+
+    /// Selects from the held word or line to the one under the pointer, both whole.
+    fn extend_held_unit(
+        &mut self,
+        held: &mut HeldUnit,
+        position: Point<Pixels>,
+        pointer: SelectionEndpoint,
+        cx: &App,
+    ) {
+        let (start, end) = self
+            .unit_under_drag(position, &pointer, held.click_count, cx)
+            .unwrap_or_else(|| (pointer.clone(), pointer));
+        let Some(order) = self.order_to_held_unit(held, (&start, &end), cx) else {
+            return;
+        };
+        held.is_under_pointer = order == Ordering::Equal;
+        let (anchor, cursor) = match order {
+            Ordering::Less => (held.end.clone(), start),
+            Ordering::Equal => (held.start.clone(), held.end.clone()),
+            Ordering::Greater => (held.start.clone(), end),
+        };
+        self.anchor = Some(anchor);
+        self.cursor = Some(cursor);
+    }
+
+    /// `None` when the held text or the text the drag has reached has left the window.
+    fn order_to_held_unit(
+        &self,
+        held: &HeldUnit,
+        (start, end): (&SelectionEndpoint, &SelectionEndpoint),
+        cx: &App,
+    ) -> Option<Ordering> {
+        let resolve = |end: &SelectionEndpoint| end.resolve(&self.participants);
+        let held_points = (resolve(&held.start)?, resolve(&held.end)?);
+        let reached = (resolve(start)?, resolve(end)?);
+        let runs = &held.start.participant.as_ref()?.upgrade()?.read(cx).runs;
+        // Without a run for the held text, its place still tells the order.
+        let Some((_, run)) = nearest_run_on_row(runs, held_points.0, None) else {
+            return Some(reached.0.y.cmp(&held_points.0.y));
+        };
+        let is_same_text = held.start.entity_id() == start.entity_id();
+        let beside = beside_run(run, runs, held.start.entity_id(), start.entity_id());
+        match order_to_held(run, beside, reached, held_points) {
+            Ordering::Equal if !is_same_text => Some(Ordering::Greater),
+            order => Some(order),
+        }
+    }
+
+    /// The word or line at `position`, or the line closest to it on that row.
+    fn unit_under_drag(
+        &self,
+        position: Point<Pixels>,
+        pointer: &SelectionEndpoint,
+        click_count: usize,
+        cx: &App,
+    ) -> Option<(SelectionEndpoint, SelectionEndpoint)> {
+        let (participant, registration, run) = self
+            .shown_run_near(position, cx)
+            .or_else(|| self.hidden_run_near(position, pointer, cx))?;
+        let (start, end) = points_for_multi_click_drag(&run, position, click_count)?;
+        let to_endpoint = |point| SelectionEndpoint::on_text(&participant, registration, point, cx);
+        Some((to_endpoint(start), to_endpoint(end)))
+    }
+
+    /// The run closest to `position` on its row, of all the text that shows.
+    fn shown_run_near(&self, position: Point<Pixels>, cx: &App) -> Option<FoundRun<'_>> {
+        self.participants
+            .values()
+            .filter(|registration| registration.registration.scope == self.active_scope)
+            .filter_map(|registration| {
+                let participant = registration.participant.upgrade()?;
+                let registration = &*registration.registration;
+                let clip = registration.hitbox.content_mask.bounds;
+                let runs = &participant.read(cx).runs;
+                let (distance, run) = nearest_run_on_row(runs, position, Some(clip))?;
+                let run = run.clone();
+                Some((distance, (participant, registration, run)))
+            })
+            .min_by_key(|(distance, _)| *distance)
+            .map(|(_, found)| found)
+    }
+
+    /// Past the edge of the area that scrolls along, its hidden text is what the drag reaches.
+    fn hidden_run_near(
+        &self,
+        position: Point<Pixels>,
+        pointer: &SelectionEndpoint,
+        cx: &App,
+    ) -> Option<FoundRun<'_>> {
+        let participant = pointer.participant.as_ref()?.upgrade()?;
+        let registration = self.participants.get(&participant.entity_id())?;
+        let registration = &*registration.registration;
+        if registration.hitbox.content_mask.bounds.contains(&position) {
+            return None;
+        }
+        let (_, run) = nearest_run_on_row(&participant.read(cx).runs, position, None)?;
+        let run = run.clone();
+        Some((participant, registration, run))
     }
 
     #[cfg(test)]
@@ -2026,7 +2266,12 @@ impl WindowSelectionState {
         }
         let endpoint = self.endpoint(position, window, cx);
         self.did_hit_text |= endpoint.inside_text;
-        self.cursor = Some(endpoint);
+        if let Some(mut held) = self.held_unit.take() {
+            self.extend_held_unit(&mut held, position, endpoint, cx);
+            self.held_unit = Some(held);
+        } else {
+            self.cursor = Some(endpoint);
+        }
         if window.is_none() {
             self.update_participant_auto_scroll(position, cx);
         }
@@ -2265,6 +2510,10 @@ impl WindowSelectionState {
             self.stop_anchor_auto_scroll(cx);
             return;
         }
+        if self.is_on_held_unit(position, visible_bounds) {
+            self.stop_anchor_auto_scroll(cx);
+            return;
+        }
         let delta = AutoScroll::compute_delta(position.y, visible_bounds);
         let event_position = point(
             position.x.clamp(
@@ -2317,6 +2566,15 @@ impl WindowSelectionState {
         });
     }
 
+    /// A double click near the edge must not scroll before the drag leaves its word.
+    fn is_on_held_unit(&self, position: Point<Pixels>, visible_bounds: Bounds<Pixels>) -> bool {
+        visible_bounds.contains(&position)
+            && self
+                .held_unit
+                .as_ref()
+                .is_some_and(|held| held.is_under_pointer)
+    }
+
     /// Drives the anchor participant's own scrolling, measured against the
     /// visible portion of the participant's element bounds.
     fn update_participant_auto_scroll(&self, position: Point<Pixels>, cx: &mut App) {
@@ -2326,7 +2584,10 @@ impl WindowSelectionState {
         let visible_bounds = registration
             .bounds
             .intersect(&registration.hitbox.content_mask.bounds);
-        let delta = if visible_bounds.size.width > px(0.) && visible_bounds.size.height > px(0.) {
+        let delta = if visible_bounds.size.width > px(0.)
+            && visible_bounds.size.height > px(0.)
+            && !self.is_on_held_unit(position, visible_bounds)
+        {
             AutoScroll::compute_delta(position.y, visible_bounds)
         } else {
             None
@@ -2888,6 +3149,11 @@ fn paint_text_selection(state: &Entity<WindowSelectionState>, window: &mut Windo
                 }
             });
             WindowSelectionState::resolve_content_keys(&state, cx);
+            if !touch {
+                state.update(cx, |state, cx| {
+                    state.hold_selected_unit(event.click_count, cx)
+                });
+            }
         }
     });
 
@@ -3086,11 +3352,12 @@ pub(crate) fn clear_window_text_selection(window_id: gpui::WindowId, cx: &mut Ap
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ElementExt as _;
+    use crate::{ElementExt as _, SelectableText};
     use gpui::{
         Bounds, ContentMask, Context, Hitbox, HitboxBehavior, HitboxId, InteractiveElement as _,
-        IntoElement, ParentElement as _, Render, SharedString, Styled as _, StyledText,
-        TestAppContext, TextLayout, Window, div, point, prelude::FluentBuilder as _, px, size,
+        IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
+        Styled as _, StyledText, TestAppContext, TextLayout, VisualTestContext, Window, div, point,
+        prelude::FluentBuilder as _, px, size,
     };
     use std::{
         cell::{Cell, RefCell},
@@ -4808,5 +5075,610 @@ mod tests {
             selection.update_runs(&[text_run(0, text, layout)], cx);
             assert_eq!(TextSelection::selected_text(window, cx), "alpha beta");
         });
+    }
+
+    /// Paragraphs in a scrolling column, off the pixel grid so that rounding shows.
+    struct Paragraphs {
+        texts: Vec<SharedString>,
+        handles: Vec<TextSelectionHandle>,
+        height: Pixels,
+        /// Shows a text of another scope beside the second row.
+        foreign: Option<TextSelectionHandle>,
+        /// This paragraph shows one row and scrolls the others, like a long code block.
+        cut_off: Option<usize>,
+        /// Shows the paragraphs beside each other at this width, like the cells of a table row.
+        cell_width: Option<Pixels>,
+    }
+
+    impl Render for Paragraphs {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let paragraphs = self.texts.iter().zip(&self.handles).enumerate();
+            let column = div()
+                .id("column")
+                .ml(px(23.37))
+                .mt(px(31.3))
+                .w(px(PARAGRAPH_WIDTH))
+                .h(self.height)
+                .overflow_y_scroll()
+                .text_size(px(16.))
+                .line_height(px(17.3))
+                .when(self.cell_width.is_some(), |row| {
+                    row.flex().flex_row().items_start().w(px(500.))
+                })
+                .children(paragraphs.map(|(index, (text, handle))| {
+                    let text =
+                        SelectableText::with_handle(("text", index), handle.clone(), text.clone());
+                    let paragraph = div()
+                        .id(("paragraph", index))
+                        .mb(px(9.7))
+                        .when_some(self.cell_width, |cell, width| cell.flex_none().w(width))
+                        .child(text);
+                    if self.cut_off == Some(index) {
+                        paragraph.h(px(17.3)).flex_none().overflow_y_scroll()
+                    } else {
+                        paragraph
+                    }
+                }))
+                .children(self.foreign.clone().map(|handle| {
+                    div()
+                        .absolute()
+                        .left(px(PARAGRAPH_WIDTH + 50.))
+                        .top(px(17.3))
+                        .child(SelectableText::with_handle("foreign", handle, "foreign"))
+                        .text_selection_scope(TextSelectionScopeId::from_raw(7))
+                }));
+            div().size_full().child(TextSelectionLayer).child(column)
+        }
+    }
+
+    const PARAGRAPH_WIDTH: f32 = 130.;
+
+    struct DragTest<'a> {
+        view: Entity<Paragraphs>,
+        cx: &'a mut VisualTestContext,
+    }
+
+    impl<'a> DragTest<'a> {
+        fn new(texts: &[&str], cx: &'a mut TestAppContext) -> Self {
+            Self::with_height(texts, px(500.), cx)
+        }
+
+        fn with_height(texts: &[&str], height: Pixels, cx: &'a mut TestAppContext) -> Self {
+            cx.update(crate::init);
+            let texts: Vec<SharedString> =
+                texts.iter().map(|text| text.to_string().into()).collect();
+            let (view, cx) = cx.add_window_view(|_, cx| Paragraphs {
+                handles: texts
+                    .iter()
+                    .map(|text| TextSelectionHandle::new(text.to_string(), cx))
+                    .collect(),
+                texts,
+                height,
+                foreign: None,
+                cut_off: None,
+                cell_width: None,
+            });
+            let mut test = Self { view, cx };
+            test.draw();
+            test
+        }
+
+        fn draw(&mut self) {
+            self.cx.update(|window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx);
+            });
+            self.cx.run_until_parked();
+        }
+
+        fn run(&mut self, paragraph: usize) -> TextSelectionRun {
+            let handle = self
+                .view
+                .read_with(self.cx, |view, _| view.handles[paragraph].clone());
+            self.cx.update(|_, cx| handle.0.read(cx).runs[0].clone())
+        }
+
+        fn rows(&mut self, paragraph: usize) -> usize {
+            let run = self.run(paragraph);
+            (run.bounds.size.height / run.layout.line_height()).round() as usize
+        }
+
+        /// The points on the letter at `offset`, or `None` when it has no width in its row.
+        fn letter(&mut self, paragraph: usize, offset: usize) -> Option<Point<Pixels>> {
+            let run = self.run(paragraph);
+            let line_height = run.layout.line_height();
+            let mut y = run.bounds.top() + line_height / 2.;
+            while y < run.bounds.bottom() {
+                let mut x = run.bounds.left() + px(0.5);
+                while x < run.bounds.right() {
+                    if run.layout.index_for_position(point(x, y)) == Ok(offset) {
+                        return Some(point(x + px(1.), y));
+                    }
+                    x += px(1.);
+                }
+                y += line_height;
+            }
+            None
+        }
+
+        fn press(&mut self, position: Point<Pixels>, click_count: usize) {
+            self.cx.simulate_event(MouseDownEvent {
+                position,
+                button: MouseButton::Left,
+                click_count,
+                modifiers: Default::default(),
+                first_mouse: false,
+            });
+        }
+
+        fn release(&mut self, position: Point<Pixels>, click_count: usize) {
+            self.cx.simulate_event(MouseUpEvent {
+                position,
+                button: MouseButton::Left,
+                click_count,
+                modifiers: Default::default(),
+            });
+        }
+
+        fn move_to(&mut self, position: Point<Pixels>) {
+            self.cx
+                .simulate_mouse_move(position, MouseButton::Left, Default::default());
+        }
+
+        fn selected(&mut self) -> String {
+            self.draw();
+            self.cx.update(TextSelection::selected_text)
+        }
+
+        /// The selection after a multi-click at `from` and a drag to each of `to` in one go.
+        fn drag(
+            &mut self,
+            click_count: usize,
+            from: Point<Pixels>,
+            to: &[Point<Pixels>],
+        ) -> String {
+            self.press(from, click_count);
+            for position in to {
+                self.draw();
+                self.move_to(*position);
+            }
+            let selected = self.selected();
+            let last = *to.last().unwrap_or(&from);
+            self.release(last, click_count);
+            assert_eq!(self.selected(), selected, "the release changes nothing");
+            selected
+        }
+
+        /// The first and last letter of every word or line on screen, with the range of that word
+        /// or line in the texts joined by newlines.
+        fn letters(
+            &mut self,
+            unit: impl Fn(&str, usize) -> Range<usize>,
+        ) -> Vec<(Point<Pixels>, Range<usize>)> {
+            let texts = self.view.read_with(self.cx, |view, _| view.texts.clone());
+            let mut letters = Vec::new();
+            let mut start = 0;
+            for (paragraph, text) in texts.iter().enumerate() {
+                for (offset, letter) in text.char_indices() {
+                    let range = unit(text, offset);
+                    let is_edge = offset == range.start || offset + letter.len_utf8() == range.end;
+                    if is_edge && let Some(position) = self.letter(paragraph, offset) {
+                        letters.push((position, start + range.start..start + range.end));
+                    }
+                }
+                start += text.len() + 1;
+            }
+            letters
+        }
+
+        fn assert_drags_select_whole_units(
+            &mut self,
+            click_count: usize,
+            unit: impl Fn(&str, usize) -> Range<usize>,
+        ) {
+            let texts = self
+                .view
+                .read_with(self.cx, |view, _| view.texts.join("\n"));
+            let letters = self.letters(unit);
+            for (from, held) in &letters {
+                for (to, reached) in &letters {
+                    let range = held.start.min(reached.start)..held.end.max(reached.end);
+                    // Copying leaves out a text of which only spaces are selected.
+                    let expected: Vec<_> = texts[range.clone()]
+                        .split('\n')
+                        .filter(|text| !text.trim().is_empty())
+                        .collect();
+                    assert_eq!(
+                        self.drag(click_count, *from, &[*to]),
+                        expected.join("\n"),
+                        "from {held:?} to {reached:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[gpui::test]
+    fn dragging_after_a_double_click_selects_whole_words(cx: &mut TestAppContext) {
+        let mut test = DragTest::new(&["one two-three, café! four", "(next) one"], cx);
+        assert!(test.rows(0) > 1, "the text wraps");
+        test.assert_drags_select_whole_units(2, |text, offset| {
+            word_range_at(text, offset).unwrap()
+        });
+    }
+
+    #[gpui::test]
+    fn dragging_after_a_triple_click_selects_whole_lines(cx: &mut TestAppContext) {
+        let mut test = DragTest::new(&["first line that wraps\nmiddle", "other text"], cx);
+        assert!(test.rows(0) > 2, "the first line wraps");
+        test.assert_drags_select_whole_units(3, line_range_at);
+    }
+
+    #[gpui::test]
+    fn a_word_drag_can_turn_around_and_come_back(cx: &mut TestAppContext) {
+        let mut test = DragTest::new(&["aaa bbb ccc"], cx);
+        let [first, held, last] = [1, 5, 9].map(|offset| test.letter(0, offset).unwrap());
+        assert_eq!(test.drag(2, held, &[last, first]), "aaa bbb");
+        assert_eq!(test.drag(2, held, &[first, last]), "bbb ccc");
+        assert_eq!(test.drag(2, held, &[first, last, held]), "bbb");
+    }
+
+    #[gpui::test]
+    fn a_drag_past_the_end_of_a_row_keeps_the_words_of_that_row(cx: &mut TestAppContext) {
+        let mut test = DragTest::new(&["aaa bbb\nccc ddd"], cx);
+        let [first, above, held, below] =
+            [1, 5, 9, 13].map(|offset| test.letter(0, offset).unwrap());
+        let past_end = |row: Point<Pixels>| point(px(23.37 + PARAGRAPH_WIDTH - 2.), row.y);
+        assert_eq!(test.drag(2, first, &[past_end(above)]), "aaa bbb\n");
+        assert_eq!(test.drag(2, first, &[past_end(below)]), "aaa bbb\nccc ddd");
+        assert_eq!(test.drag(2, held, &[past_end(above)]).trim(), "ccc");
+    }
+
+    #[gpui::test]
+    fn a_line_drag_beside_the_text_still_selects_whole_lines(cx: &mut TestAppContext) {
+        let mut test = DragTest::new(&["aaa bbb", "ccc that wraps around", "ddd"], cx);
+        assert!(test.rows(1) > 1, "the text wraps");
+        let [above, held, below] = [(0, 1), (1, 1), (2, 1)]
+            .map(|(paragraph, offset)| test.letter(paragraph, offset).unwrap());
+        for x in [px(2.), px(23.37 + PARAGRAPH_WIDTH + 40.)] {
+            assert_eq!(
+                test.drag(3, above, &[point(x, held.y)]),
+                "aaa bbb\nccc that wraps around"
+            );
+            assert_eq!(
+                test.drag(3, below, &[point(x, held.y)]),
+                "ccc that wraps around\nddd"
+            );
+        }
+    }
+
+    #[gpui::test]
+    fn the_top_edge_of_a_line_belongs_to_that_line(cx: &mut TestAppContext) {
+        let mut test = DragTest::new(&["aaa bbb\nccc ddd"], cx);
+        let [held, reached] = [1, 9].map(|offset| test.letter(0, offset).unwrap());
+        let run = test.run(0);
+        let edge = point(reached.x, run.bounds.top() + run.layout.line_height());
+        assert_eq!(test.drag(2, held, &[edge]), "aaa bbb\nccc");
+        assert_eq!(test.drag(3, held, &[edge]), "aaa bbb\nccc ddd");
+    }
+
+    #[gpui::test]
+    fn a_released_word_selection_ignores_the_pointer(cx: &mut TestAppContext) {
+        let mut test = DragTest::new(&["aaa bbb ccc"], cx);
+        let [first, held, last] = [1, 5, 9].map(|offset| test.letter(0, offset).unwrap());
+        assert_eq!(test.drag(2, held, &[last]), "bbb ccc");
+        test.cx.simulate_mouse_move(first, None, Default::default());
+        assert_eq!(test.selected(), "bbb ccc");
+        // A plain drag right after selects letters again, not words.
+        test.press(first, 1);
+        test.move_to(last);
+        assert_eq!(test.selected(), "aa bbb c");
+    }
+
+    #[gpui::test]
+    fn a_third_press_without_a_release_goes_on_by_lines(cx: &mut TestAppContext) {
+        let mut test = DragTest::new(&["aaa bbb\nccc ddd"], cx);
+        let [held, reached] = [1, 9].map(|offset| test.letter(0, offset).unwrap());
+        test.press(held, 1);
+        test.press(held, 2);
+        test.press(held, 3);
+        test.move_to(reached);
+        assert_eq!(test.selected(), "aaa bbb\nccc ddd");
+    }
+
+    #[gpui::test]
+    fn a_word_drag_goes_on_while_the_text_scrolls(cx: &mut TestAppContext) {
+        let texts = ["aaa bbb", "ccc ddd", "eee fff", "ggg hhh", "iii jjj"];
+        let mut test = DragTest::with_height(&texts, px(60.), cx);
+        let held = test.letter(0, 5).unwrap();
+        let pointer = test.letter(1, 1).unwrap();
+        test.press(held, 2);
+        test.move_to(pointer);
+        assert_eq!(test.selected(), "bbb\nccc");
+        test.cx.simulate_event(ScrollWheelEvent {
+            position: pointer,
+            delta: ScrollDelta::Pixels(point(px(0.), px(-54.))),
+            ..Default::default()
+        });
+        test.draw();
+        assert!(test.run(0).bounds.bottom() < px(31.3), "scrolled away");
+        test.move_to(pointer);
+        assert_eq!(test.selected(), "bbb\nccc ddd\neee fff\nggg");
+    }
+
+    #[gpui::test]
+    fn a_word_drag_held_at_the_edge_scrolls_on_by_words(cx: &mut TestAppContext) {
+        let texts = ["aaa bbb", "ccc ddd", "eee fff", "ggg hhh", "iii jjj"];
+        let mut test = DragTest::with_height(&texts, px(60.), cx);
+        let held = test.letter(0, 5).unwrap();
+        let bottom_edge = point(test.letter(1, 1).unwrap().x, px(31.3 + 58.));
+        test.press(held, 2);
+        test.move_to(bottom_edge);
+        for _ in 0..200 {
+            test.cx
+                .executor()
+                .advance_clock(std::time::Duration::from_millis(20));
+            test.draw();
+        }
+        assert!(test.run(4).bounds.top() < bottom_edge.y, "scrolled down");
+        assert_eq!(test.selected(), "bbb\nccc ddd\neee fff\nggg hhh\niii");
+    }
+
+    #[gpui::test]
+    fn a_double_click_near_the_edge_does_not_scroll_while_the_pointer_stays_on_the_word(
+        cx: &mut TestAppContext,
+    ) {
+        for (word, rest) in [("eee", " fff"), ("مرحبا", " بالعالم")] {
+            let line = format!("{word}{rest}");
+            let texts = ["aaa bbb", "ccc ddd", &line, "ggg hhh", "iii jjj"];
+            let mut test = DragTest::with_height(&texts, px(66.), cx);
+            let held = test.letter(2, 0).unwrap();
+            let top = test.run(0).bounds.top();
+            test.press(held, 2);
+            test.move_to(held + point(px(1.), px(0.)));
+            for _ in 0..20 {
+                test.cx
+                    .executor()
+                    .advance_clock(std::time::Duration::from_millis(20));
+                test.draw();
+            }
+            assert_eq!(test.run(0).bounds.top(), top, "{word}");
+            assert_eq!(test.selected(), word);
+            test.release(held, 2);
+        }
+    }
+
+    #[gpui::test]
+    fn a_line_drag_between_cells_takes_both_cells_either_way(cx: &mut TestAppContext) {
+        for texts in [
+            ["aa", "xx", "yy"],
+            ["aa bb cc", "xx", "yy"],
+            ["aa", "xx dd ee", "yy"],
+        ] {
+            let mut test = DragTest::new(&texts, cx);
+            test.view.update(test.cx, |view, cx| {
+                view.cell_width = Some(px(40.));
+                cx.notify();
+            });
+            test.draw();
+            let wraps = (0..3).any(|cell| test.rows(cell) > 1);
+            assert_eq!(wraps, texts.concat().contains(' '));
+            for (from, to) in [(0, 1), (0, 2), (1, 2)] {
+                let ends = (test.letter(from, 0).unwrap(), test.letter(to, 0).unwrap());
+                let selected = test.drag(3, ends.0, &[ends.1]);
+                assert_eq!(test.drag(3, ends.1, &[ends.0]), selected, "{from}, {to}");
+                assert!(selected.starts_with(&texts[from][..2]), "{selected:?}");
+                assert!(selected.contains(&texts[to][..2]), "{selected:?}");
+                if !wraps {
+                    assert_eq!(selected, texts[from..=to].join("\n"));
+                }
+            }
+        }
+    }
+
+    #[gpui::test]
+    fn a_drag_out_of_a_cut_off_text_takes_the_text_after_it(cx: &mut TestAppContext) {
+        let texts = ["aaa", "x1\nx2\nx3\nx4\nx5", "ccc ddd", "eee"];
+        let mut test = DragTest::new(&texts, cx);
+        test.view.update(test.cx, |view, cx| {
+            view.cut_off = Some(1);
+            cx.notify();
+        });
+        test.draw();
+        let hidden = test.run(1).bounds;
+        let below = test.run(2).bounds;
+        let gap = point(below.left() + px(2.), below.bottom() + px(4.));
+        assert!(gap.y < hidden.bottom());
+        for click_count in [2, 3] {
+            let held = test.letter(1, 0).unwrap();
+            let selected = test.drag(click_count, held, &[gap]);
+            assert!(selected.starts_with("x1\n"), "{selected:?}");
+            assert!(selected.ends_with("\nccc ddd"), "{selected:?}");
+        }
+    }
+
+    #[gpui::test]
+    fn the_hidden_rows_of_a_cut_off_text_do_not_take_the_drag(cx: &mut TestAppContext) {
+        let texts = ["aaa bbb", "x1\nx2\nx3\nx4\nx5", "ccc ddd", "eee fff"];
+        let mut test = DragTest::new(&texts, cx);
+        test.view.update(test.cx, |view, cx| {
+            view.cut_off = Some(1);
+            cx.notify();
+        });
+        test.draw();
+        let held = test.letter(0, 5).unwrap();
+        let hidden = test.run(1).bounds;
+        for (paragraph, offset, expected) in [
+            (2, 1, "\nccc"),
+            (2, 5, "\nccc ddd"),
+            (3, 1, "\nccc ddd\neee"),
+        ] {
+            let reached = test.letter(paragraph, offset).unwrap();
+            assert!(hidden.top() < reached.y && reached.y < hidden.bottom());
+            for (from, to) in [(held, reached), (reached, held)] {
+                let selected = test.drag(2, from, &[to]);
+                assert!(selected.starts_with("bbb\nx1\nx2\n"), "{selected:?}");
+                assert!(selected.ends_with(expected), "{selected:?}");
+            }
+        }
+    }
+
+    #[gpui::test]
+    fn a_word_drag_past_the_edge_reaches_words_of_a_cut_off_text(cx: &mut TestAppContext) {
+        let texts = ["aaa bbb", "xxx yyy\nx2 y2\nx3 y3", "ccc ddd"];
+        let mut test = DragTest::with_height(&texts, px(36.), cx);
+        test.view.update(test.cx, |view, cx| {
+            view.cut_off = Some(1);
+            cx.notify();
+        });
+        test.draw();
+        let held = test.letter(0, 1).unwrap();
+        // Below the column, at the height of a hidden row, on the second letter of "x2".
+        let hidden = test.letter(1, 9).unwrap();
+        assert!(hidden.y > px(31.3 + 36.));
+        assert_eq!(test.drag(2, held, &[hidden]), "aaa bbb\nxxx yyy\nx2");
+    }
+
+    #[gpui::test]
+    fn the_run_beside_a_point_is_the_closest_one(cx: &mut TestAppContext) {
+        let runs: Vec<_> = laid_out_runs(&["left", "right", "apart"], cx)
+            .into_iter()
+            .zip([0., 50., 160.])
+            .map(|((text, layout), x)| {
+                let bounds = Bounds::new(point(px(x), px(0.)), size(px(50.), px(20.)));
+                TextSelectionRun::new(text, layout, bounds)
+            })
+            .collect();
+        for (x, y, expected) in [
+            (-5., 10., Some("left")),
+            (49.9, 10., Some("left")),
+            (50., 10., Some("right")),
+            (120., 0., Some("right")),
+            (150., 10., Some("apart")),
+            (10., 20., None),
+        ] {
+            let run = nearest_run_on_row(&runs, point(px(x), px(y)), None).map(|(_, run)| run);
+            assert_eq!(run.map(|run| run.text.as_ref()), expected, "{x}, {y}");
+        }
+    }
+
+    #[gpui::test]
+    fn a_word_drag_goes_on_when_text_is_added(cx: &mut TestAppContext) {
+        let mut test = DragTest::new(&["aaa bbb"], cx);
+        let held = test.letter(0, 5).unwrap();
+        test.press(held, 2);
+        test.view.update(test.cx, |view, cx| {
+            view.texts[0] = "aaa bbb ccc\nddd eee".into();
+            cx.notify();
+        });
+        assert_eq!(test.selected(), "bbb");
+        let reached = test.letter(0, 13).unwrap();
+        test.move_to(reached);
+        assert_eq!(test.selected(), "bbb ccc\nddd");
+        test.view.update(test.cx, |view, cx| {
+            view.texts[0] = "".into();
+            cx.notify();
+        });
+        test.draw();
+        test.move_to(reached);
+        assert_eq!(test.selected(), "");
+    }
+
+    #[gpui::test]
+    fn a_word_drag_goes_on_when_the_held_text_is_not_laid_out(cx: &mut TestAppContext) {
+        let mut test = DragTest::new(&["aaa bbb", "ccc ddd"], cx);
+        let [held, reached] =
+            [(0, 5), (1, 1)].map(|(paragraph, offset)| test.letter(paragraph, offset).unwrap());
+        let handles = test.view.read_with(test.cx, |view, _| view.handles.clone());
+        test.press(held, 2);
+        test.cx
+            .update(|_, cx| handles[0].0.update(cx, |state, _| state.runs.clear()));
+        test.move_to(reached);
+        assert_eq!(test.selected(), "bbb\nccc");
+    }
+
+    #[gpui::test]
+    fn a_line_drag_beside_the_text_leaves_out_text_of_another_scope(cx: &mut TestAppContext) {
+        let mut test = DragTest::new(&["aaa bbb\nccc that wraps around"], cx);
+        let foreign = test.cx.update(|_, cx| TextSelectionHandle::new("", cx));
+        test.view
+            .update(test.cx, |view, _| view.foreign = Some(foreign));
+        test.draw();
+        let [held, reached] = [1, 9].map(|offset| test.letter(0, offset).unwrap());
+        let beside_foreign = point(px(23.37 + PARAGRAPH_WIDTH + 45.), reached.y);
+        assert_eq!(
+            test.drag(3, held, &[beside_foreign]),
+            "aaa bbb\nccc that wraps around"
+        );
+    }
+
+    #[gpui::test]
+    fn a_word_drag_left_of_a_row_takes_the_words_up_to_its_start(cx: &mut TestAppContext) {
+        let mut test = DragTest::new(&["aaa bbb\nccc ddd"], cx);
+        let held = test.letter(0, 13).unwrap();
+        for y in [-7., 0., 7.] {
+            let left_of_row = point(px(10.), held.y + px(y));
+            assert_eq!(test.drag(2, held, &[left_of_row]), "ccc ddd", "{y}");
+        }
+    }
+
+    #[gpui::test]
+    fn a_word_that_fills_several_rows_stays_whole(cx: &mut TestAppContext) {
+        let mut test = DragTest::new(
+            &["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa bbb"],
+            cx,
+        );
+        assert!(test.rows(0) > 2, "the word fills more than a row");
+        let held = test.letter(0, 1).unwrap();
+        let run = test.run(0);
+        let past_last_letter = point(run.bounds.right() - px(0.1), held.y);
+        let hit = run.layout.index_for_position(past_last_letter);
+        assert!(hit.is_err(), "no letter there: {hit:?}");
+        let word = "a".repeat(50);
+        assert_eq!(test.drag(2, held, &[past_last_letter]), word);
+    }
+
+    #[gpui::test]
+    fn a_double_tap_selects_its_word_and_starts_no_drag(cx: &mut TestAppContext) {
+        let mut test = DragTest::new(&["aaa bbb ccc"], cx);
+        let [held, last] = [5, 9].map(|offset| test.letter(0, offset).unwrap());
+        test.cx.update(|_, cx| GlobalState::note_touch(cx));
+        test.press(held, 2);
+        test.move_to(last);
+        assert_eq!(test.selected(), "bbb");
+    }
+
+    #[gpui::test]
+    fn the_held_word_keeps_its_content_key_while_the_drag_goes_on(cx: &mut TestAppContext) {
+        let mut test = DragTest::new(&["aaa bbb ccc"], cx);
+        let [held, last] = [5, 9].map(|offset| test.letter(0, offset).unwrap());
+        let handle = test
+            .view
+            .read_with(test.cx, |view, _| view.handles[0].clone());
+        let key = Rc::new(Cell::new(17));
+        test.cx.update(|_, cx| {
+            let key = key.clone();
+            handle.resolve_content_key_with(
+                move |_, _| Some(TextSelectionContentKey::new(key.get())),
+                cx,
+            );
+        });
+        test.press(held, 2);
+        key.set(18);
+        test.move_to(last);
+        let snapshot = test.cx.update(|_, cx| handle.snapshot(cx)).unwrap();
+        let keys = [snapshot.anchor(), snapshot.cursor()]
+            .map(|end| end.content_key().map(|key| key.value()));
+        assert_eq!(keys, [Some(17), Some(18)]);
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    #[gpui::test]
+    fn the_words_of_a_drag_become_the_primary_selection(cx: &mut TestAppContext) {
+        let mut test = DragTest::new(&["aaa bbb ccc"], cx);
+        let [held, last] = [5, 9].map(|offset| test.letter(0, offset).unwrap());
+        test.drag(2, held, &[last]);
+        let primary = test.cx.update(|_, cx| cx.read_from_primary());
+        assert_eq!(primary.and_then(|item| item.text()).unwrap(), "bbb ccc");
     }
 }

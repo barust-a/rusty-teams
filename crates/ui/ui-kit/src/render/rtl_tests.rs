@@ -11,7 +11,9 @@ use gpui_kit::{
     RenderGlyphParams, ShapedGlyph, ShapedRun, Size, Styled as _, StyledText, TextLayout,
     TextRenderingMode, Window, div, hsla, point, px, size,
 };
-use gpui_kit::{ElementId, MouseButton, MouseDownEvent, MouseUpEvent, PlatformInput};
+use gpui_kit::{
+    ElementId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput,
+};
 use unicode_bidi::BidiInfo;
 use unicode_segmentation::UnicodeSegmentation as _;
 
@@ -244,27 +246,62 @@ impl SelectableWindow {
     }
 
     fn selected_by_clicks(&mut self, x: f32, y: f32, click_count: usize) -> String {
+        self.selected_by_click_and_drag((x, y), (x, y), click_count)
+    }
+
+    fn selected_by_click_and_drag(
+        &mut self,
+        from: (f32, f32),
+        to: (f32, f32),
+        click_count: usize,
+    ) -> String {
+        let [from, to] = [from, to].map(|(x, y)| point(px(x), px(y)));
         self.selected_after(|window, cx| {
-            let position = point(px(x), px(y));
             window.dispatch_event(
                 PlatformInput::MouseDown(MouseDownEvent {
                     button: MouseButton::Left,
-                    position,
+                    position: from,
                     click_count,
                     ..Default::default()
                 }),
                 cx,
             );
+            if from != to {
+                window.dispatch_event(
+                    PlatformInput::MouseMove(MouseMoveEvent {
+                        position: to,
+                        pressed_button: Some(MouseButton::Left),
+                        ..Default::default()
+                    }),
+                    cx,
+                );
+            }
             window.dispatch_event(
                 PlatformInput::MouseUp(MouseUpEvent {
                     button: MouseButton::Left,
-                    position,
+                    position: to,
                     click_count,
                     ..Default::default()
                 }),
                 cx,
             );
         })
+    }
+
+    /// The words or lines on screen in a column `width` wide, each with a point on it.
+    fn units(&mut self, width: f32, rows: usize, click_count: usize) -> Vec<((f32, f32), String)> {
+        let mut units: Vec<((f32, f32), String)> = Vec::new();
+        for row in 0..rows {
+            for column in 0..(width / ADVANCE) as usize {
+                let at = |cell: usize, size: f32| (cell as f32 + 0.5) * size;
+                let position = (at(column, ADVANCE), at(row, ROW_HEIGHT));
+                let unit = self.selected_by_clicks(position.0, position.1, click_count);
+                if !unit.is_empty() && units.last().is_none_or(|(_, last)| *last != unit) {
+                    units.push((position, unit));
+                }
+            }
+        }
+        units
     }
 }
 
@@ -605,4 +642,93 @@ fn a_pill_after_a_wrap_starts_at_its_right_aligned_row() {
             top: px(ROW_HEIGHT),
         }]
     );
+}
+
+/// The part of `text` from the first of two of its words or lines to the last.
+fn from_one_to_the_other<'a>(text: &'a str, one: &str, other: &str) -> &'a str {
+    let [one, other] = [one, other].map(|part| range_of(text, part));
+    &text[one.start.min(other.start)..one.end.max(other.end)]
+}
+
+#[test]
+fn dragging_after_clicks_keeps_whole_words_and_lines_in_any_direction() {
+    for (text, rows, click_count, count) in [
+        ("سلام عليكم، جميعا", 1, 2, 4),
+        ("hello ابجد هوز world", 1, 2, 4),
+        ("ابجد hello world هوز", 1, 2, 4),
+        ("مرحبا بكم في الاجتماع اليومي hello", 3, 2, 6),
+        ("one two, three four five six", 2, 2, 7),
+        ("سلام عليكم\none two\nمرحبا", 3, 3, 3),
+        ("سلام عليكم جميعا في الاجتماع\none two", 3, 3, 2),
+    ] {
+        let mut window = SelectableWindow::new(vec![vec![text]]);
+        let units = window.units(COLUMN_WIDTH, rows, click_count);
+        assert_eq!(units.len(), count, "{units:?}");
+        for (from, held) in &units {
+            for (to, reached) in &units {
+                assert_eq!(
+                    window.selected_by_click_and_drag(*from, *to, click_count),
+                    from_one_to_the_other(text, held, reached),
+                    "{text}: from {held} to {reached}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_word_drag_goes_on_into_another_message() {
+    for [above, below] in [
+        ["سلام عليكم", "مرحبا بكم"],
+        ["one two", "three four"],
+        ["one two", "مرحبا بكم"],
+    ] {
+        let mut window = SelectableWindow::new(vec![vec![above], vec![below]]);
+        let units = window.units(COLUMN_WIDTH, 2, 2);
+        let (above_units, below_units): (Vec<_>, Vec<_>) =
+            units.into_iter().partition(|((_, y), _)| *y < ROW_HEIGHT);
+        assert_eq!((above_units.len(), below_units.len()), (2, 2));
+        for (upper, first) in &above_units {
+            for (lower, last) in &below_units {
+                let expected = format!(
+                    "{}\n{}",
+                    &above[range_of(above, first).start..],
+                    &below[..range_of(below, last).end]
+                );
+                for (from, to) in [(upper, lower), (lower, upper)] {
+                    let selected = window.selected_by_click_and_drag(*from, *to, 2);
+                    assert_eq!(selected, expected, "from {from:?} to {to:?}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_word_drag_goes_on_into_the_next_table_cell() {
+    for [left, right] in [
+        ["اول عام", "ثاني يوم"],
+        ["مرحبا بكم جميعا كلكم", "ثاني يوم"],
+        ["one two", "three four"],
+    ] {
+        let mut window = SelectableWindow::new(vec![vec![left, right]]);
+        let units = window.units(2. * COLUMN_WIDTH, 1, 2);
+        let (left_units, right_units): (Vec<_>, Vec<_>) =
+            units.into_iter().partition(|((x, _), _)| *x < COLUMN_WIDTH);
+        assert_eq!(left_units.len(), left.split(' ').count());
+        assert_eq!(right_units.len(), 2);
+        for (on_left, first) in &left_units {
+            for (on_right, last) in &right_units {
+                let expected = format!(
+                    "{}\n{}",
+                    &left[range_of(left, first).start..],
+                    &right[..range_of(right, last).end]
+                );
+                for (from, to) in [(on_left, on_right), (on_right, on_left)] {
+                    let selected = window.selected_by_click_and_drag(*from, *to, 2);
+                    assert_eq!(selected, expected, "from {from:?} to {to:?}");
+                }
+            }
+        }
+    }
 }
