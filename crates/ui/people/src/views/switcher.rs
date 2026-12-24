@@ -580,16 +580,10 @@ impl Switcher {
         self.arrange(cx);
     }
 
-    fn apply_server(
-        &mut self,
-        generation: u64,
-        mut suggestions: Suggestions,
-        cx: &mut Context<Self>,
-    ) {
+    fn apply_server(&mut self, generation: u64, suggestions: Suggestions, cx: &mut Context<Self>) {
         if generation != self.generation {
             return;
         }
-        suggestions.put_best_matches_first();
         if self.query.is_empty() {
             save_answer(self.app.read(cx), &suggestions, cx);
             self.last_answer = Some(suggestions.clone());
@@ -1689,6 +1683,7 @@ mod tests {
 
             let mut with_best = answer.clone();
             with_best.best_matches = vec![best("Message", "two"), best("Channel", "ref.1")];
+            with_best.put_best_matches_first();
             switcher.apply_server(switcher.generation, with_best.clone(), cx);
             assert_eq!(row_names(switcher), [CHANNEL, "chat", "two", "one", "more"]);
 

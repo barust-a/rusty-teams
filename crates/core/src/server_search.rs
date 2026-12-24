@@ -15,41 +15,35 @@ impl<R: Remote> SyncEngine<R> {
     }
 
     /// An empty text returns the zero-query state (top people, recent searches).
-    /// A complete email that the people index misses is resolved through `search_people`.
+    /// The best matches of Teams lead each group. A complete email that the people index misses is
+    /// resolved through `search_people`, and that person comes first in the list.
     pub async fn server_suggestions(
         &self,
         search_session: &SearchSession,
         text: &str,
     ) -> Result<Suggestions> {
-        self.collect_suggestions(search_session, text, true).await
+        let mut suggestions = self
+            .server_suggestions_without_email_lookup(search_session, text)
+            .await?;
+        suggestions.put_best_matches_first();
+        if needs_email_lookup(&suggestions.people, text) {
+            let found = self.people_with_email(text).await;
+            suggestions.people.splice(0..0, found);
+        }
+        Ok(suggestions)
     }
 
-    /// People-index suggestions without the complete-email directory lookup.
+    /// People-index suggestions in the order of the service, without the lookup of a complete email.
     /// The new-chat field calls `search_people` itself.
     pub async fn server_suggestions_without_email_lookup(
         &self,
         search_session: &SearchSession,
         text: &str,
     ) -> Result<Suggestions> {
-        self.collect_suggestions(search_session, text, false).await
-    }
-
-    async fn collect_suggestions(
-        &self,
-        search_session: &SearchSession,
-        text: &str,
-        resolve_email: bool,
-    ) -> Result<Suggestions> {
         let identity = self.search_identity().await?;
-        let mut suggestions = self
-            .remote
+        self.remote
             .server_suggestions(&identity, search_session, text)
-            .await?;
-        if resolve_email && needs_email_lookup(&suggestions.people, text) {
-            let found = self.people_with_email(text).await;
-            suggestions.people.splice(0..0, found);
-        }
-        Ok(suggestions)
+            .await
     }
 
     /// The directory's answer for a complete email, see [`needs_email_lookup`].

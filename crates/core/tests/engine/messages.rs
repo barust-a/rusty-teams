@@ -2522,7 +2522,22 @@ async fn a_complete_email_finds_only_the_person_who_has_it() {
         std::slice::from_ref(&ada_id)
     );
     let suggestions = engine.server_suggestions(&session, email).await.unwrap();
-    assert_eq!(ids(suggestions.people), [ada_id, None]);
+    assert_eq!(ids(suggestions.people), [ada_id.clone(), None]);
+
+    // Nor do the best matches of Teams come before them.
+    let named = |id: &str| substrate_search::SearchPerson {
+        reference_id: Some(id.to_owned()),
+        user_id: Some(id.to_owned()),
+        ..Default::default()
+    };
+    *fake.suggested_people.lock().unwrap() = vec![named("other"), named("best")];
+    *fake.best_matches.lock().unwrap() = vec![substrate_search::BestMatch {
+        group: "People".to_owned(),
+        reference_id: "best".to_owned(),
+    }];
+    let suggestions = engine.server_suggestions(&session, email).await.unwrap();
+    let id = |id: &str| Some(id.to_owned());
+    assert_eq!(ids(suggestions.people), [ada_id, id("best"), id("other")]);
 }
 const STALE_FORWARD: &str = r#"[{"content_type":"forwardedMessageReference","name":null,"url":null,"text":null,"size":null,"quote":null,"id":"orig-1","content":null}]"#;
 fn stale_forward(conversation_id: &str, message_id: &str, minute: i64) -> store::MessageRecord {
