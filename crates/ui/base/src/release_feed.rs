@@ -29,6 +29,7 @@ fn asset_suffix_for(os: &str, arch: &str) -> &'static str {
     match (os, arch) {
         ("windows", "aarch64") => "-windows-arm64.exe",
         ("windows", _) => "-windows-amd64.exe",
+        ("linux", "aarch64") => "-linux-arm64",
         ("linux", _) => "-linux-amd64",
         _ => "-unsupported",
     }
@@ -40,7 +41,9 @@ const ASSET_SUFFIX: &str = "-windows-arm64.exe";
 const ASSET_SUFFIX: &str = "-windows-amd64.exe";
 #[cfg(windows)]
 const EXECUTABLE_MAGIC: &[u8] = b"MZ";
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+const ASSET_SUFFIX: &str = "-linux-arm64";
+#[cfg(all(target_os = "linux", not(target_arch = "aarch64")))]
 const ASSET_SUFFIX: &str = "-linux-amd64";
 #[cfg(target_os = "linux")]
 const EXECUTABLE_MAGIC: &[u8] = b"\x7fELF";
@@ -907,16 +910,15 @@ mod tests {
     }
 
     #[test]
-    fn windows_arm_and_amd64_look_for_different_exes() {
-        assert_eq!(asset_suffix_for("windows", "aarch64"), "-windows-arm64.exe");
-        assert_eq!(asset_suffix_for("windows", "x86_64"), "-windows-amd64.exe");
-        assert!(
-            !"rusty-teams-0.5.0-windows-amd64.exe"
-                .ends_with(asset_suffix_for("windows", "aarch64"))
-        );
-        assert!(
-            "rusty-teams-0.5.0-windows-arm64.exe".ends_with(asset_suffix_for("windows", "aarch64"))
-        );
+    fn arm_and_amd64_look_for_different_files() {
+        for (os, arch, asset) in [
+            ("windows", "aarch64", "rusty-teams-0.5.0-windows-arm64.exe"),
+            ("windows", "x86_64", "rusty-teams-0.5.0-windows-amd64.exe"),
+            ("linux", "aarch64", "rusty-teams-0.5.0-linux-arm64"),
+            ("linux", "x86_64", "rusty-teams-0.5.0-linux-amd64"),
+        ] {
+            assert!(asset.ends_with(asset_suffix_for(os, arch)), "{asset}");
+        }
     }
 
     #[test]

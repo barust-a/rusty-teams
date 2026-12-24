@@ -1,5 +1,5 @@
 #!/bin/sh
-# Installs Rusty Teams from its GitHub releases on Linux (x86_64) and macOS (Apple silicon).
+# Installs Rusty Teams from its GitHub releases on Linux (x86_64 and ARM64) and macOS (Apple silicon).
 #
 #   curl -fsSL https://rusty-teams.app/install.sh | sh
 #   curl -fsSL https://rusty-teams.app/install.sh | sh -s -- --nightly
@@ -234,7 +234,11 @@ install_linux_binary() {
 }
 
 install_linux() {
-  [ "$(uname -m)" = "x86_64" ] || fail "Rusty Teams has Linux builds for x86_64 only, not $(uname -m)"
+  case "$(uname -m)" in
+  x86_64) machine="x86_64" arch="amd64" ;;
+  aarch64 | arm64) machine="aarch64" arch="arm64" ;;
+  *) fail "Rusty Teams has Linux builds for x86_64 and ARM64 only, not $(uname -m)" ;;
+  esac
   kind=""
   [ -n "$prefix" ] || kind="$(linux_package_kind)"
   if [ -n "$kind" ] && ! can_install_packages "$kind"; then
@@ -242,12 +246,12 @@ install_linux() {
     kind=""
   fi
   case "$kind" in
-  deb) suffix="-linux-x86_64.deb" ;;
-  rpm) suffix="-linux-x86_64.rpm" ;;
-  arch) suffix="-linux-x86_64.pkg.tar.zst" ;;
-  *) suffix="-linux-amd64.tar.gz" ;;
+  deb) suffix="-linux-$machine.deb" ;;
+  rpm) suffix="-linux-$machine.rpm" ;;
+  arch) suffix="-linux-$machine.pkg.tar.zst" ;;
+  *) suffix="-linux-$arch.tar.gz" ;;
   esac
-  url="$(pick_asset "$suffix" "$urls")" || fail "found no $suffix download with a SHA256SUMS; releases before 0.11.0 have none, so use --nightly until then"
+  url="$(pick_asset "$suffix" "$urls")" || fail "this release has no $suffix download with a SHA256SUMS; the newest build may have one, see --nightly"
   download_verified "$url"
   if [ -n "$kind" ]; then
     install_linux_package "$kind" "$work/${url##*/}"
