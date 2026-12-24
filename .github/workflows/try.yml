@@ -1,0 +1,37 @@
+name: Try
+on:
+  push:
+    branches: [wip/arm-try]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  x86:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Same steps with the released x86_64 package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -x
+          gh release download v0.12.0 -R danieldaeschle/rusty-teams -p '*x86_64.deb' -D dist
+          sudo apt-get update -q
+          sudo apt-get install --no-install-recommends -y xvfb mesa-vulkan-drivers imagemagick x11-utils dbus-x11 xdotool xclip fonts-dejavu-core > /dev/null
+          sudo apt-get install -y $PWD/dist/*.deb | tail -3
+          export VK_ICD_FILENAMES=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)
+          HOME=$(mktemp -d) dbus-run-session bash scripts/headless-shot.sh x86-2204.png --bin /usr/bin/teams --wait 25
+          ls -la x86-2204.png; identify -format '%k colors\n' x86-2204.png
+  pictures:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: try-ubuntu-24.04-arm
+          run-id: 51487638546
+          github-token: ${{ github.token }}
+          path: try
+      - run: |
+          cd try; ls -la; cat out.log | sed 's/token=.*//'; rm out.log
+          git init -q; git add .; git -c user.name=ci -c user.email=ci@example.invalid commit -qm pictures
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" HEAD:refs/heads/wip/arm-pictures
