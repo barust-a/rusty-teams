@@ -52,7 +52,6 @@ impl ConversationView {
             self.find_subscription = None;
         }
         self.stop_typing(cx);
-        self.stop_reply_typing(cx);
         self.leave_reply_editor(cx);
         let next_conversation_id = selection.conversation_id().to_owned();
         self.composer.update(cx, |composer, cx| {

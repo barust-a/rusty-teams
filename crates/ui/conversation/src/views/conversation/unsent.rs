@@ -53,13 +53,16 @@ mod tests {
     use std::sync::Arc;
 
     use chrono::Utc;
-    use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, TestAppContext, WindowOptions};
+    use gpui_kit::{
+        AnyWindowHandle, AppContext as _, Context, Entity, TestAppContext, VisualTestContext,
+        Window, WindowOptions,
+    };
     use store::Store;
 
     use super::any_unsent_message;
     use crate::app_state::{AppState, Mode, Selection};
-    use crate::views::composer::ComposerEvent;
-    use crate::views::conversation::{ConversationView, Delivery};
+    use crate::views::composer::{Composer, ComposerEvent};
+    use crate::views::conversation::{ConversationView, Delivery, Row};
 
     const CHANNEL: &str = "demo-channel-1-1";
 
@@ -171,6 +174,47 @@ mod tests {
             });
         })
         .unwrap();
+    }
+
+    /// Opens the reply to the first post on screen and types in it, as the user does.
+    fn type_a_reply(
+        cx: &mut VisualTestContext,
+        view: &Entity<ConversationView>,
+    ) -> Entity<Composer> {
+        cx.run_until_parked();
+        let reply = cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                let root_id = view.rows.borrow().iter().find_map(|row| match row {
+                    Row::Post(post) => Some(post.root.key.clone()),
+                    _ => None,
+                });
+                view.open_reply_editor(root_id.unwrap(), None, window, cx);
+                view.reply_composer().cloned().unwrap()
+            })
+        });
+        cx.run_until_parked();
+        cx.simulate_input("a reply");
+        assert!(!cx.update(|_, cx| reply.read(cx).is_empty(cx)));
+        reply
+    }
+
+    #[gpui_kit::test]
+    fn a_closed_reply_no_longer_shows_the_user_as_typing(cx: &mut TestAppContext) {
+        type Close = fn(&mut ConversationView, &mut Window, &mut Context<ConversationView>);
+        let ways: [Close; 3] = [
+            |view, _, cx| view.close_reply_editor(cx),
+            |view, window, cx| view.open_reply_editor("t2".into(), None, window, cx),
+            |view, window, cx| view.enter_draft(window, cx),
+        ];
+        for close in ways {
+            let (_, window, view) = open_channel(cx);
+            let mut visual = VisualTestContext::from_window(window, cx);
+            let reply = type_a_reply(&mut visual, &view);
+            visual.update(|window, cx| {
+                view.update(cx, |view, cx| close(view, window, cx));
+                assert!(!reply.update(cx, |reply, _| reply.stop_typing()));
+            });
+        }
     }
 
     #[gpui_kit::test]
