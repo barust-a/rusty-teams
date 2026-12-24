@@ -1779,6 +1779,78 @@ pub(crate) mod frames {
     }
 
     #[gpui_kit::test]
+    fn a_channel_header_keeps_its_name_beside_the_tabs(cx: &mut TestAppContext) {
+        use crate::app_state::MessageJump;
+        use crate::views::conversation::chat_header_actions::{
+            CHANNEL_HEADER_MORE_TAG, CHAT_HEADER_TITLE_TAG,
+        };
+        use crate::views::conversation::{BACK_TO_CHANNEL_TAG, HEADER_TITLE_MIN_WIDTH};
+        const HEADER_PADDING: f32 = 20.;
+        const ROOMY: f32 = 2400.;
+        // "General" with a meeting, "Incidents" with many tabs, and a conversation in both.
+        let places = [
+            ("demo-channel-1-1", None),
+            ("demo-channel-1-1", Some(("t1", "t1r1"))),
+            ("demo-channel-1-2", None),
+            ("demo-channel-1-2", Some(("i1", "i1r1"))),
+        ];
+        let _lock = crate::i18n::locale_test_lock();
+        let _reset = LocaleReset;
+        let (handle, app) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        for locale in app_base::ui_locale::available_locales() {
+            app_base::ui_locale::apply_locale(locale);
+            let mut whole = 0.;
+            for (channel, conversation) in places {
+                visual.update(|_, cx| {
+                    app.update(cx, |state, cx| {
+                        let selection = Selection::Channel(channel.to_owned());
+                        match conversation {
+                            None => state.select(selection, cx),
+                            Some((root, reply)) => state.jump_to(
+                                MessageJump {
+                                    selection,
+                                    message_id: reply.to_owned(),
+                                    root_message_id: Some(root.to_owned()),
+                                },
+                                cx,
+                            ),
+                        }
+                    })
+                });
+                visual.run_until_parked();
+                let mut title_width = |width: f32| {
+                    visual.simulate_resize(size(px(width), px(800.)));
+                    collect(&mut visual, Some(CHAT_HEADER_TITLE_TAG));
+                    let main = visual.debug_bounds("shell/islands/main").expect("main");
+                    let more = visual.debug_bounds(CHANNEL_HEADER_MORE_TAG).expect("More");
+                    assert!(
+                        (f32::from(main.right() - more.right()) - HEADER_PADDING).abs() < TOLERANCE,
+                        "{locale} {channel} {conversation:?} at {width} px: More {} in {}",
+                        describe(more),
+                        describe(main)
+                    );
+                    let back = visual.debug_bounds(BACK_TO_CHANNEL_TAG);
+                    assert_eq!(back.is_some(), conversation.is_some(), "{channel}");
+                    let title = visual.debug_bounds(CHAT_HEADER_TITLE_TAG).expect("title");
+                    f32::from(title.size.width)
+                };
+                // A conversation gives its name all the room, so only the channel tells its width.
+                if conversation.is_none() {
+                    whole = title_width(ROOMY).min(HEADER_TITLE_MIN_WIDTH);
+                }
+                for width in [640., 760., 880., 1000., 1200., 1400.] {
+                    let shown = title_width(width);
+                    assert!(
+                        shown >= whole - TOLERANCE,
+                        "{locale} {channel} {conversation:?} at {width} px: the name has {shown} of {whole} px"
+                    );
+                }
+            }
+        }
+    }
+
+    #[gpui_kit::test]
     fn a_chat_header_without_copilot_gives_its_room_back(cx: &mut TestAppContext) {
         use crate::views::conversation::chat_header_actions::{
             CHAT_HEADER_COPILOT_TAG, CHAT_HEADER_FIND_TAG, CHAT_HEADER_MORE_TAG,
