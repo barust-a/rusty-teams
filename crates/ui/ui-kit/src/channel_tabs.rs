@@ -17,11 +17,13 @@ const TAB_GAP: f32 = 4.;
 const TAB_PADDING: f32 = 10.;
 const TAB_TEXT_SIZE: f32 = 14.;
 const INDICATOR_HEIGHT: f32 = 3.;
-const CHAR_WIDTH: f32 = 7.5;
+const CHAR_WIDTH: f32 = 8.;
 const ARROW_WIDTH: f32 = 14.;
 const OVERFLOW_WIDTH: f32 = 44.;
 const EXTERNAL_ARROW: &str = "\u{2197}";
-const TITLE_CHAR_WIDTH: f32 = 8.;
+const TITLE_CHAR_WIDTH: f32 = 9.;
+pub const TITLE_TEXT_SIZE: f32 = 15.;
+const BACK_ARROW_WIDTH: f32 = 30.;
 pub const HEADER_TITLE_MAX_WIDTH: f32 = 240.;
 
 pub const CHAT_SHARED_TAB_TAG: &str = "shell/islands/main/chat-shared-tab";
@@ -60,36 +62,77 @@ pub fn fallback_tab_link(tab: &ChannelTabRecord, channel_id: &str) -> String {
     channel_tab_link(channel_id, &tab.tab_id, &tab.name)
 }
 
+/// Roughly the width of a text, a little more for most. Chinese, Japanese and Korean characters
+/// are as wide as the text is high.
+fn text_width(text: &str, char_width: f32, text_size: f32) -> f32 {
+    text.chars()
+        .map(|char| match char {
+            '\u{1100}'..='\u{11ff}' | '\u{2e80}'.. => text_size,
+            _ => char_width,
+        })
+        .sum()
+}
+
 fn label_width(label: &str, external: bool) -> f32 {
-    label.chars().count() as f32 * CHAR_WIDTH
+    text_width(label, CHAR_WIDTH, TAB_TEXT_SIZE)
         + 2. * TAB_PADDING
         + if external { ARROW_WIDTH } else { 0. }
 }
 
+/// "Back to channel" with its arrow, as the header of a conversation draws it.
+pub fn back_label_width(label: &str) -> f32 {
+    text_width(label, TITLE_CHAR_WIDTH, TITLE_TEXT_SIZE) + BACK_ARROW_WIDTH
+}
+
 pub fn header_title_width(title: &str) -> f32 {
-    (title.chars().count() as f32 * TITLE_CHAR_WIDTH).min(HEADER_TITLE_MAX_WIDTH)
+    text_width(title, TITLE_CHAR_WIDTH, TITLE_TEXT_SIZE).min(HEADER_TITLE_MAX_WIDTH)
+}
+
+/// The room of Posts and Shared.
+fn fixed_tabs_width() -> f32 {
+    label_width(&tr("conversation.tab.posts"), false)
+        + TAB_GAP
+        + label_width(&tr("conversation.tab.shared"), false)
+}
+
+/// The room of a channel's tabs with all of its own ones behind the "+N" button.
+pub fn folded_tabs_width(tabs: &[ChannelTabRecord]) -> f32 {
+    match tabs {
+        [] => fixed_tabs_width(),
+        _ => fixed_tabs_width() + TAB_GAP + OVERFLOW_WIDTH,
+    }
+}
+
+/// The room of Chat, Shared and, for some chats, Recap.
+pub fn chat_tabs_width(with_recap: bool) -> f32 {
+    let recap = with_recap.then(|| TAB_GAP + label_width(&tr("conversation.tab.recap"), false));
+    label_width(&tr("conversation.tab.chat"), false)
+        + TAB_GAP
+        + label_width(&tr("conversation.tab.shared"), false)
+        + recap.unwrap_or_default()
 }
 
 pub fn visible_tab_count(tabs: &[ChannelTabRecord], available_width: f32) -> usize {
-    let fixed = label_width(&tr("conversation.tab.posts"), false)
-        + TAB_GAP
-        + label_width(&tr("conversation.tab.shared"), false);
-    let widths: Vec<f32> = tabs
-        .iter()
-        .map(|tab| TAB_GAP + label_width(&tab.name, true))
-        .collect();
-    if fixed + widths.iter().sum::<f32>() <= available_width {
+    if fixed_tabs_width() + own_tabs_width(tabs) <= available_width {
         return tabs.len();
     }
-    let room = available_width - fixed - TAB_GAP - OVERFLOW_WIDTH;
-    let mut used = 0.;
-    widths
-        .iter()
-        .take_while(|width| {
-            used += **width;
-            used <= room
-        })
+    let room = available_width - folded_tabs_width(tabs);
+    (0..tabs.len())
+        .take_while(|index| own_tabs_width(&tabs[..=*index]) <= room)
         .count()
+}
+
+fn own_tabs_width(tabs: &[ChannelTabRecord]) -> f32 {
+    tabs.iter()
+        .map(|tab| TAB_GAP + label_width(&tab.name, true))
+        .sum()
+}
+
+/// The room of a channel's tabs as `render_tab_bar` draws them.
+pub fn shown_tabs_width(tabs: &[ChannelTabRecord], available_width: f32) -> f32 {
+    let visible = visible_tab_count(tabs, available_width);
+    let (shown, hidden) = tabs.split_at(visible);
+    folded_tabs_width(hidden) + own_tabs_width(shown)
 }
 
 pub fn tab_label(
@@ -315,7 +358,8 @@ mod tests {
 
     #[test]
     fn long_header_titles_are_capped() {
-        assert_eq!(header_title_width("General"), 56.);
+        assert_eq!(header_title_width("General"), 63.);
+        assert_eq!(header_title_width("一般"), 30.);
         assert_eq!(header_title_width(&"x".repeat(80)), HEADER_TITLE_MAX_WIDTH);
     }
 

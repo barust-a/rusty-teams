@@ -445,12 +445,16 @@ impl ConversationView {
         if !self.in_chat() {
             return None;
         }
-        let with_recap = !self.occurrences().is_empty() && self.is_meeting_chat(cx);
+        let with_recap = self.has_recap_tab(cx);
         let view = cx.weak_entity();
         let select = Rc::new(move |pane, cx: &mut App| {
             view.update(cx, |this, cx| this.select_pane(pane, cx)).ok();
         });
         Some(render_chat_bar(self.pane, with_recap, select))
+    }
+
+    pub(super) fn has_recap_tab(&self, cx: &App) -> bool {
+        !self.occurrences().is_empty() && self.is_meeting_chat(cx)
     }
 
     pub(super) fn render_recap(&self, cx: &mut Context<Self>) -> AnyElement {
