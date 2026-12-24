@@ -1,6 +1,10 @@
 mod audio_switch;
 mod bots;
 mod commands;
+mod consent;
+#[cfg(test)]
+#[path = "tests/consent_drive.rs"]
+mod consent_drive;
 mod description_resend;
 mod escalation;
 mod followed_streams;
@@ -33,6 +37,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
+use self::consent::ConsentGate;
 use self::description_resend::{
     DescriptionOutcome, DescriptionRequests, DescriptionResend, follow_description_link,
     on_description_outcome, resend_refused_descriptions,
@@ -646,6 +651,8 @@ async fn drive(
     };
     let options = &resolved;
     loop {
+        let reconnecting = endpoints.has_changed().unwrap_or(false) || recovery.reconnecting;
+        consent::settle(&mut session, live, control, timeline, reconnecting);
         #[cfg(test)]
         before_tick(&mut session, state);
         mic_start::settle_microphone(&mut session, options, live, control, state, timeline);
@@ -754,11 +761,13 @@ async fn drive(
             Some(callback) = session.callbacks.recv() => DriveWake::Callback(Incoming::Push(callback)),
             Ok(()) = endpoints.changed() => {
                 recovery.reconnect(session.is_meeting);
+                session.consent.forget_microphone();
                 continue;
             }
             result = recovery.next() => {
                 if endpoints.has_changed().unwrap_or(false) {
                     recovery.reconnect(session.is_meeting);
+                    session.consent.forget_microphone();
                     continue;
                 }
                 let Some(mut result) = result else {
