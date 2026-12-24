@@ -29,6 +29,7 @@ pub mod delivery;
 mod drafts;
 mod emoji_pictures;
 mod format_menus;
+pub mod menu_press;
 pub mod plus_menu;
 mod post;
 pub mod rewrite;
@@ -318,6 +319,8 @@ pub struct Composer {
     delivery_menu: bool,
     plus_menu: bool,
     _placeholder: Subscription,
+    /// The menus that were open when the mouse button went down.
+    menus_at_press: menu_press::OpenMenus,
     _subscriptions: [Subscription; 6],
 }
 
@@ -476,6 +479,7 @@ impl Composer {
             delivery_menu: false,
             plus_menu: false,
             _placeholder: placeholder,
+            menus_at_press: menu_press::OpenMenus::default(),
             _subscriptions: [
                 subscription,
                 observer,

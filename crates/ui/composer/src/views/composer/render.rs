@@ -1005,6 +1005,7 @@ impl Render for Composer {
                     cx.stop_propagation();
                 }
             }))
+            .child(self.menu_press_probe(cx))
             .children(notice)
             .children(self.render_reply_strip(cx))
             .children(self.render_edit_strip(cx))

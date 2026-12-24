@@ -44,8 +44,8 @@ const DEMO_DELAY: std::time::Duration = std::time::Duration::from_millis(700);
 
 #[derive(Default)]
 pub(super) struct RewritePanel {
-    open: bool,
-    adjust_menu: bool,
+    pub(super) open: bool,
+    pub(super) adjust_menu: bool,
     result: Option<RewriteResult>,
     generation: u64,
     custom_input: Option<Entity<InputState>>,
@@ -438,7 +438,8 @@ impl Composer {
             .child(symbol("keyboard_arrow_down", CHIP_ICON, theme::text_soft()))
             .when(!busy, |chip| {
                 chip.on_click(cx.listener(|this, _, _, cx| {
-                    this.rewrite.adjust_menu = !this.rewrite.adjust_menu;
+                    this.rewrite.adjust_menu =
+                        !(this.rewrite.adjust_menu || this.menus_at_press.adjust);
                     cx.notify();
                 }))
             })

@@ -5582,6 +5582,172 @@ two https://c.d"
         });
     }
 
+    /// The message box at the bottom of the window, as in a chat.
+    struct AtTheBottom(gpui_kit::Entity<Composer>);
+
+    impl gpui_kit::Render for AtTheBottom {
+        fn render(
+            &mut self,
+            _: &mut gpui_kit::Window,
+            _: &mut gpui_kit::Context<Self>,
+        ) -> impl gpui_kit::IntoElement {
+            use gpui_kit::{ParentElement as _, Styled as _};
+
+            gpui_kit::div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .justify_end()
+                .child(self.0.clone())
+        }
+    }
+
+    fn composer_at_the_bottom(
+        cx: &mut TestAppContext,
+    ) -> (gpui_kit::AnyWindowHandle, gpui_kit::Entity<Composer>) {
+        let (_, composer) = demo_composer(cx);
+        let (handle, host) = cx.update(|cx| {
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                let app = composer.read(cx).app.clone();
+                let composer = cx.new(|cx| Composer::new(app, window, cx));
+                cx.new(|_| AtTheBottom(composer))
+            })
+            .unwrap()
+        });
+        let composer = cx.read(|cx| host.read(cx).0.clone());
+        (handle, composer)
+    }
+
+    /// Clicks a button and tells which menus are open afterwards.
+    fn click_menu_button(
+        composer: &gpui_kit::Entity<Composer>,
+        visual: &mut gpui_kit::VisualTestContext,
+        tag: &'static str,
+    ) -> super::super::menu_press::OpenMenus {
+        visual.update(|window, cx| window.render_frame(cx));
+        let button = visual.debug_bounds(tag).unwrap_or_else(|| panic!("{tag}"));
+        visual.simulate_click(button.center(), Default::default());
+        visual.run_until_parked();
+        composer.read_with(visual, |composer, _| composer.open_menus())
+    }
+
+    #[gpui_kit::test]
+    fn a_second_click_on_its_button_closes_a_menu(cx: &mut TestAppContext) {
+        use super::super::attach_menu::ATTACH_BUTTON_TAG;
+        use super::super::menu_press::OpenMenus;
+        use super::super::plus_menu::COMPOSER_PLUS_TAG;
+        use super::super::rewrite::ADJUST_CHIP_TAG;
+
+        let (handle, composer) = composer_at_the_bottom(cx);
+        let mut visual = gpui_kit::VisualTestContext::from_window(handle, cx);
+        composer.update(&mut visual, |composer, cx| {
+            composer.conversation_id = Some("chat".to_owned());
+            composer.app.update(cx, |app, _| {
+                app.sidebar.chats = vec![store::ChatRecord {
+                    id: "chat".into(),
+                    ..Default::default()
+                }];
+            });
+            composer.set_format_bar(true, cx);
+            composer.rewrite.open = true;
+        });
+        for tag in [
+            COMPOSER_PLUS_TAG,
+            ATTACH_BUTTON_TAG,
+            ADJUST_CHIP_TAG,
+            "composer/format-Highlight",
+            "composer/format-FontColor",
+            "composer/format-FontSize",
+            "composer/format-ParagraphStyle",
+            "composer/format-Table",
+        ] {
+            for _ in 0..2 {
+                let opened = click_menu_button(&composer, &mut visual, tag);
+                assert_ne!(opened, OpenMenus::default(), "{tag} opens");
+                let closed = click_menu_button(&composer, &mut visual, tag);
+                assert_eq!(closed, OpenMenus::default(), "{tag} closes");
+            }
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_click_on_another_button_moves_to_its_menu(cx: &mut TestAppContext) {
+        use super::super::format_menus::FormatPopup;
+
+        let (handle, composer) = composer_at_the_bottom(cx);
+        let mut visual = gpui_kit::VisualTestContext::from_window(handle, cx);
+        composer.update(&mut visual, |composer, cx| {
+            composer.set_format_bar(true, cx)
+        });
+        for (tag, popup) in [
+            ("composer/format-Highlight", FormatPopup::Highlight),
+            ("composer/format-FontColor", FormatPopup::FontColor),
+            ("composer/format-Highlight", FormatPopup::Highlight),
+        ] {
+            let open = click_menu_button(&composer, &mut visual, tag);
+            assert_eq!(open.format_popup, Some(popup));
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_menu_within_more_options_closes_first(cx: &mut TestAppContext) {
+        use super::super::menu_press::OpenMenus;
+
+        let (handle, composer) = composer_at_the_bottom(cx);
+        let mut visual = gpui_kit::VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(gpui_kit::size(gpui_kit::px(420.), gpui_kit::px(900.)));
+        composer.update(&mut visual, |composer, cx| {
+            composer.set_format_bar(true, cx)
+        });
+        let mut click = |tag| click_menu_button(&composer, &mut visual, tag);
+        assert!(click("composer/format-More").format_overflow);
+        assert!(click("composer/format-Table").table_picker);
+        let after = click("composer/format-Table");
+        assert!(!after.table_picker && after.format_overflow);
+        assert_eq!(click("composer/format-More"), OpenMenus::default());
+    }
+
+    #[gpui_kit::test]
+    fn a_second_click_closes_the_language_menu_of_a_code_block(cx: &mut TestAppContext) {
+        use super::super::code_language::CODE_LANGUAGE_TAG;
+        use super::super::menu_press::OpenMenus;
+
+        let mut typist = typist(cx);
+        typist.type_text("```");
+        typist.type_text("a");
+        let composer = typist.composer.clone();
+        let mut visual = gpui_kit::VisualTestContext::from_window(typist.handle, typist.cx);
+        let opened = click_menu_button(&composer, &mut visual, CODE_LANGUAGE_TAG);
+        assert_eq!(opened.code_language, Some(0));
+        let closed = click_menu_button(&composer, &mut visual, CODE_LANGUAGE_TAG);
+        assert_eq!(closed, OpenMenus::default());
+    }
+
+    #[gpui_kit::test]
+    fn a_second_click_closes_the_remove_menu_of_a_table(cx: &mut TestAppContext) {
+        use super::super::menu_press::OpenMenus;
+
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        insert_table(&mut typist, 2, 2);
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.focus_table_line(0, true, window, cx)
+            });
+        });
+        let mut visual = gpui_kit::VisualTestContext::from_window(typist.handle, typist.cx);
+        let tag = "composer/table-remove";
+        assert!(
+            click_menu_button(&composer, &mut visual, tag)
+                .table_menu
+                .is_some()
+        );
+        assert_eq!(
+            click_menu_button(&composer, &mut visual, tag),
+            OpenMenus::default()
+        );
+    }
+
     #[gpui_kit::test]
     fn a_chat_that_turns_external_closes_the_open_attach_menu(cx: &mut TestAppContext) {
         use gpui_kit::VisualTestContext;
