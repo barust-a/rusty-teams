@@ -231,7 +231,7 @@ impl ConversationView {
         };
         composer.update(cx, |composer, cx| {
             composer.set_conversation(&conversation_id, window, cx);
-            composer.set_placeholder(&tr("composer.reply_in_thread"), window, cx);
+            composer.set_placeholder(|| tr("composer.reply_in_thread"), window, cx);
             composer.set_text("", window, cx);
             composer.set_reply(None, cx);
         });
