@@ -301,6 +301,7 @@ impl ConversationView {
 
     /// Keeps what was begun, with its files, until the reply to this post is opened again.
     pub(super) fn close_reply_editor(&mut self, cx: &mut Context<Self>) {
+        self.stop_reply_typing(cx);
         let Some((key, editor)) = self.reply_editor.take() else {
             return;
         };
@@ -386,7 +387,7 @@ impl ConversationView {
         }
     }
 
-    pub(super) fn stop_reply_typing(&mut self, cx: &mut Context<Self>) {
+    fn stop_reply_typing(&mut self, cx: &mut Context<Self>) {
         let Some(composer) = self.reply_composer().cloned() else {
             return;
         };
@@ -541,7 +542,6 @@ impl ConversationView {
         cx: &mut Context<Self>,
     ) {
         self.stop_typing(cx);
-        self.stop_reply_typing(cx);
         self.enter_thread_mode(root_id.clone(), cx);
         self.reload_pending(cx);
         self.rebuild(true, cx);
