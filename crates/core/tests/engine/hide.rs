@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use chrono::Duration;
+use graph::Message;
 use teams_core::{CoreEvent, Error, NOTES_CHAT_ID, SyncConfig, SyncEngine};
 
 use super::common::*;
@@ -432,6 +433,54 @@ async fn adding_members_writes_them_and_extends_the_cached_chat() {
             .any(|member| member.user_id.as_deref() == Some("user-bob"))
     );
     assert_eq!(events.try_recv().unwrap(), CoreEvent::SidebarChanged);
+}
+/// The line Teams writes about a change of the members, after the cached messages.
+fn member_line(kind: &str) -> Message {
+    serde_json::from_value(serde_json::json!({
+        "id": "m0009", "messageType": "systemEventMessage",
+        "createdDateTime": (base() + Duration::minutes(9)).to_rfc3339(),
+        "body": {"contentType": "html", "content": ""},
+        "eventDetail": {
+            "@odata.type": format!("#microsoft.graph.{kind}EventMessageDetail"),
+            "members": [{"id": "user-bob"}],
+            "initiator": {"user": {"id": ME}},
+        },
+    }))
+    .unwrap()
+}
+#[tokio::test]
+async fn a_change_of_the_members_loads_its_line_right_away() {
+    let bob = store::MemberRecord {
+        user_id: Some("user-bob".to_owned()),
+        display_name: "Bob".to_owned(),
+    };
+    for kind in ["membersAdded", "membersDeleted"] {
+        let fake = Arc::new(Fake::default());
+        let engine = chat_engine(&fake, small_pages()).await;
+        fake.set_chat_messages(numbered(3));
+        engine.fetch_newer(CHAT).await.unwrap();
+        let mut messages = numbered(3);
+        messages.push(member_line(kind));
+        fake.set_chat_messages(messages);
+
+        let share = chatsvc::HistoryShare::None;
+        match kind {
+            "membersAdded" => {
+                engine
+                    .add_chat_members(CHAT, std::slice::from_ref(&bob), share)
+                    .await
+            }
+            _ => engine.remove_chat_member(CHAT, "user-bob").await,
+        }
+        .unwrap();
+        let lines = || {
+            let stored = engine.open_conversation(CHAT).unwrap();
+            stored.iter().filter(|it| it.message_id == "m0009").count()
+        };
+        assert_eq!(lines(), 1, "{kind}");
+        engine.fetch_newer(CHAT).await.unwrap();
+        assert_eq!(lines(), 1, "{kind} after the next sync");
+    }
 }
 #[tokio::test]
 async fn hiding_the_notes_chat_writes_the_chatsvc_hide_time_and_undo_clears_it() {

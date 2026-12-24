@@ -11,7 +11,7 @@ use crate::people::{local_names, stored_names};
 use crate::read_state::{ReadTrigger, late_divider, plan_read};
 use crate::rows::{
     Delivery, MessageRow, Receipt, Row, RowContext, StartInfo, assign_series, changed_indices,
-    diff_keys, forward_sender_ids, place_local_rows,
+    diff_keys, forward_sender_ids, place_local_rows, unnamed_member_ids,
 };
 use crate::runtime;
 use crate::scheduled_rows::SCHEDULED_KEY_PREFIX;
@@ -990,6 +990,7 @@ impl ConversationView {
             .filter(|reaction| reaction.user_name.is_none())
             .filter_map(|reaction| reaction.user_id)
             .chain(forward_sender_ids(records))
+            .chain(unnamed_member_ids(records))
             .filter(|user_id| !context.names.contains_key(user_id))
             .collect();
         if !unnamed_ids.is_empty() {
@@ -1018,6 +1019,10 @@ impl ConversationView {
         cx: &mut Context<Self>,
     ) {
         let records = loaded.records;
+        self.unnamed_members = unnamed_member_ids(&records)
+            .into_iter()
+            .filter(|user_id| !context.names.contains_key(user_id))
+            .collect();
         let current = self.current.as_mut().expect("checked by the plan");
         let opening = std::mem::take(&mut current.opening);
         let divider_read = std::mem::take(&mut current.divider_read);

@@ -144,8 +144,10 @@
     }
     const resource = body && body.resource;
     const resourceType = String((body && body.resourceType) || path || 'unknown').slice(0, 64);
-    const eventKind = path === 'messaging' ? classify(resourceType, String((resource && resource.messagetype) || '')) : 'other';
-    const messageLike = eventKind === 'new_message' || eventKind === 'message_update';
+    const messageType = String((resource && resource.messagetype) || '');
+    const eventKind = path === 'messaging' ? classify(resourceType, messageType) : 'other';
+    const memberChange = /^ThreadActivity\/(AddMember|DeleteMember|MemberLeft|MemberJoined)$/.test(messageType);
+    const messageLike = eventKind === 'new_message' || eventKind === 'message_update' || memberChange;
     forward({
       channel: 'event', resourceType, eventKind, receivedAt,
       conversationId: resource ? conversationOf(resource) || null : null,

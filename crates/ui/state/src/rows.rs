@@ -1023,6 +1023,20 @@ pub fn forward_sender_ids(records: &[MessageRecord]) -> Vec<String> {
     user_ids
 }
 
+/// The people that lines such as "Ada added Bob" name by their id only.
+pub fn unnamed_member_ids(records: &[MessageRecord]) -> Vec<String> {
+    let mut user_ids = Vec::new();
+    for event in records.iter().filter_map(roster_event) {
+        let initiator = event.initiator_name.is_none().then_some(event.initiator_id);
+        let members = event.member_ids.into_iter().zip(event.member_names);
+        user_ids.extend(initiator.flatten());
+        user_ids.extend(members.filter(|(_, name)| name.is_none()).map(|(id, _)| id));
+    }
+    user_ids.sort();
+    user_ids.dedup();
+    user_ids
+}
+
 pub fn message_row(record: &MessageRecord, context: &RowContext) -> MessageRow {
     message_row_with(record, context, &QuotedMessages::default())
 }

@@ -911,6 +911,12 @@ impl<R: Remote> SyncEngine<R> {
         Ok(())
     }
 
+    /// Teams writes a line such as "Ada added Bob to the chat". Without a live connection
+    /// nothing else would load it before the next message.
+    async fn load_member_line(&self, chat_id: &str) {
+        let _ = self.fetch_newer(chat_id).await;
+    }
+
     pub async fn rename_chat(&self, chat_id: &str, topic: &str) -> Result<()> {
         self.remote.set_chat_topic(chat_id, topic).await?;
         if let Some(mut chat) = self.store.chat(chat_id)? {
@@ -960,6 +966,7 @@ impl<R: Remote> SyncEngine<R> {
         }
         let _ = self.events.send(crate::events::CoreEvent::SidebarChanged);
         self.refresh_receipts_for_new_members(chat_id).await;
+        self.load_member_line(chat_id).await;
         Ok(())
     }
 
@@ -983,6 +990,7 @@ impl<R: Remote> SyncEngine<R> {
         }
         let _ = self.events.send(crate::events::CoreEvent::SidebarChanged);
         self.refresh_receipts_for_new_members(chat_id).await;
+        self.load_member_line(chat_id).await;
         Ok(())
     }
 

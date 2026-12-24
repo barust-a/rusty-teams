@@ -1663,7 +1663,8 @@ pub fn refresh_plan(event: &MessageEvent) -> Option<RefreshPlan> {
             },
             None => RefreshPlan::Newer { conversation_id },
         }),
-        EventKind::NewMessage => Some(match event.message_id.clone() {
+        // "Ada added Bob" is a line of the chat too, and comes without a new message.
+        EventKind::NewMessage | EventKind::ThreadActivity => Some(match event.message_id.clone() {
             Some(message_id) => RefreshPlan::Arrival {
                 conversation_id,
                 message_id,
@@ -1690,10 +1691,20 @@ pub enum RefreshPlan {
 }
 
 /// The chat list read a live event asks for. A new message or a thread change can mark a chat
-/// unread, rename it or add it; the folders only change on the interval or after a reconnect.
+/// unread, rename it, add it or change its members; the folders only change on the interval or
+/// after a reconnect.
 fn event_resync(kind: &EventKind, unknown: bool) -> Option<Resync> {
-    (unknown || matches!(kind, EventKind::NewMessage | EventKind::ThreadUpdate))
-        .then_some(Resync::Chats)
+    let changes_the_list = matches!(
+        kind,
+        EventKind::NewMessage | EventKind::ThreadUpdate | EventKind::ThreadActivity
+    );
+    (unknown || changes_the_list).then_some(Resync::Chats)
+}
+
+/// A change of the members must not bring back a chat you left or hid. Channels don't show it.
+fn loads_messages(store: &Store, event: &MessageEvent) -> bool {
+    let is_listed = |id: &String| matches!(store.chat(id), Ok(Some(_)));
+    event.kind != EventKind::ThreadActivity || event.conversation_id.iter().any(is_listed)
 }
 
 async fn handle_message_event(
@@ -1702,7 +1713,8 @@ async fn handle_message_event(
     events: EventSender,
     event: MessageEvent,
 ) {
-    let Some(plan) = refresh_plan(&event) else {
+    let plan = refresh_plan(&event).filter(|_| loads_messages(engine.store(), &event));
+    let Some(plan) = plan else {
         if let Some(resync) = event_resync(&event.kind, false) {
             let _ = nudge.send(resync);
         }
@@ -2085,6 +2097,10 @@ mod tests {
             Some(Resync::Chats)
         );
         assert_eq!(
+            event_resync(&EventKind::ThreadActivity, false),
+            Some(Resync::Chats)
+        );
+        assert_eq!(
             event_resync(&EventKind::MessageUpdate, true),
             Some(Resync::Chats)
         );
@@ -2239,20 +2255,40 @@ mod tests {
     }
 
     #[test]
-    fn new_message_waits_for_its_arrival() {
-        assert_eq!(
-            refresh_plan(&event(EventKind::NewMessage, Some("c"), Some("m"))),
-            Some(RefreshPlan::Arrival {
-                conversation_id: "c".into(),
-                message_id: "m".into()
-            })
-        );
-        assert_eq!(
-            refresh_plan(&event(EventKind::NewMessage, Some("c"), None)),
-            Some(RefreshPlan::Newer {
-                conversation_id: "c".into()
-            })
-        );
+    fn new_message_or_member_line_waits_for_its_arrival() {
+        for kind in [EventKind::NewMessage, EventKind::ThreadActivity] {
+            assert_eq!(
+                refresh_plan(&event(kind, Some("c"), Some("m"))),
+                Some(RefreshPlan::Arrival {
+                    conversation_id: "c".into(),
+                    message_id: "m".into()
+                })
+            );
+            assert_eq!(
+                refresh_plan(&event(kind, Some("c"), None)),
+                Some(RefreshPlan::Newer {
+                    conversation_id: "c".into()
+                })
+            );
+        }
+    }
+
+    #[test]
+    fn member_lines_are_loaded_only_for_a_chat_of_the_list() {
+        let store = Store::open_in_memory().unwrap();
+        let chat = store::ChatRecord {
+            id: "listed".into(),
+            ..Default::default()
+        };
+        store.upsert_chats(&[chat]).unwrap();
+        for (kind, conversation, loads) in [
+            (EventKind::ThreadActivity, "listed", true),
+            (EventKind::ThreadActivity, "left-or-hidden", false),
+            (EventKind::NewMessage, "left-or-hidden", true),
+        ] {
+            let event = event(kind, Some(conversation), Some("m"));
+            assert_eq!(loads_messages(&store, &event), loads, "{event:?}");
+        }
     }
 
     #[test]

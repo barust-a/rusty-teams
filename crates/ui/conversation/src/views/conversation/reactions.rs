@@ -28,11 +28,12 @@ impl ConversationView {
             .filter_map(|reactor| reactor.user_id.clone())
             .collect()
     }
-    pub(super) fn refresh_reactor_names(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn refresh_unknown_names(&mut self, cx: &mut Context<Self>) {
         if self.current.is_none() {
             return;
         }
-        let unknown = self.unknown_reactor_ids();
+        let mut unknown = self.unknown_reactor_ids();
+        unknown.extend_from_slice(&self.unnamed_members);
         if unknown.is_empty() {
             return;
         }

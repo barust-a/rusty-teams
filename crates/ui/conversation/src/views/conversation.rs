@@ -380,6 +380,8 @@ pub struct ConversationView {
     recent: Entity<emoji::Recent>,
     picker: Entity<ReactionPicker>,
     reaction_details: Option<ReactionDetails>,
+    /// People in lines such as "Ada added Bob" whose names are not known yet.
+    unnamed_members: Vec<String>,
     highlighted_message: Option<String>,
     fetched_jump: Option<String>,
     loading_post: Option<String>,
@@ -1098,6 +1100,7 @@ impl ConversationView {
             recent,
             picker,
             reaction_details: None,
+            unnamed_members: Vec::new(),
             highlighted_message: None,
             fetched_jump: None,
             loading_post: None,
@@ -1288,7 +1291,7 @@ impl ConversationView {
                 self.start_fetch(cx);
             }
             AppEvent::Directory => {
-                self.refresh_reactor_names(cx);
+                self.refresh_unknown_names(cx);
                 cx.notify();
             }
             AppEvent::ForwardSelection => self.on_forward_selection_changed(window, cx),
@@ -1356,7 +1359,7 @@ impl ConversationView {
                     self.rebuild_for_feed_shape(cx);
                 }
                 self.mark_read(ReadTrigger::Incoming, cx);
-                self.refresh_reactor_names(cx);
+                self.refresh_unknown_names(cx);
                 if self.draft_active {
                     if !self.has_draft_pending() {
                         self.on_draft_changed(window, cx);
@@ -2868,6 +2871,56 @@ mod tests {
         });
         cx.run_until_parked();
         (view, chat_id, total)
+    }
+
+    #[gpui_kit::test]
+    fn a_member_line_gets_its_name_with_the_member_list(cx: &mut TestAppContext) {
+        use teams_core::CoreEvent;
+
+        let (view, chat_id, _) = long_cached_chat(cx);
+        let app = cx.update(|cx| view.read(cx).app.clone());
+        let store = app.read_with(cx, |state, _| state.store.clone());
+        let event = serde_json::json!({"roster": {
+            "change": "Added", "initiator_id": "user-older", "initiator_name": null,
+            "member_ids": ["user-new"], "member_names": [null], "topic": null,
+        }});
+        let line = store::MessageRecord {
+            conversation_id: chat_id.clone(),
+            message_id: "added".into(),
+            created_at: chrono::Utc::now(),
+            links_json: "[]".into(),
+            attachments_json: "[]".into(),
+            reactions_json: "[]".into(),
+            mentions_json: "[]".into(),
+            call_event_json: Some(event.to_string()),
+            ..Default::default()
+        };
+        let line_text = |cx: &mut TestAppContext, event: CoreEvent| {
+            app.update(cx, |state, cx| {
+                state.apply(crate::backend::BackendEvent::Core(event), cx)
+            });
+            cx.run_until_parked();
+            view.read_with(cx, |view, _| {
+                let rows = view.rows.borrow();
+                let line = rows.iter().rev().find(|row| row.key() == "added");
+                let call = line.and_then(|row| row.messages().next()?.call.clone());
+                call.expect("the line").notice.text
+            })
+        };
+
+        store.upsert_messages(&[line]).unwrap();
+        let conversation_id = chat_id.clone();
+        let text = line_text(cx, CoreEvent::MessagesChanged { conversation_id });
+        assert_eq!(text, "Older Example added Unknown User to the chat.");
+
+        let mut chat = store.chat(&chat_id).unwrap().unwrap();
+        chat.members.push(store::MemberRecord {
+            user_id: Some("user-new".into()),
+            display_name: "New Example".into(),
+        });
+        store.upsert_chats(&[chat]).unwrap();
+        let text = line_text(cx, CoreEvent::SidebarChanged);
+        assert_eq!(text, "Older Example added New Example to the chat.");
     }
 
     #[gpui_kit::test]

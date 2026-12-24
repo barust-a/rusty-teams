@@ -215,6 +215,14 @@ fn classify(resource_type: &str, message_type: &str) -> &'static str {
     }
 }
 
+/// These become a line of the chat; other thread activities, such as a new picture, don't.
+fn is_member_change(message_type: &str) -> bool {
+    matches!(
+        message_type.strip_prefix("ThreadActivity/"),
+        Some("AddMember" | "DeleteMember" | "MemberLeft" | "MemberJoined")
+    )
+}
+
 fn cut(text: &str, limit: usize) -> String {
     text.chars().take(limit).collect()
 }
@@ -274,7 +282,8 @@ pub(super) fn notification_payload(
     } else {
         "other"
     };
-    let message_like = matches!(event_kind, "new_message" | "message_update");
+    let message_like =
+        matches!(event_kind, "new_message" | "message_update") || is_member_change(message_type);
     let mut payload = json!({
         "channel": "event", "resourceType": resource_type, "eventKind": event_kind, "receivedAt": received_at_ms,
         "conversationId": resource.map(conversation_of).filter(|id| !id.is_empty()),
@@ -2016,6 +2025,21 @@ mod tests {
             decode_payload(&payload.to_string()),
             Ok(RealtimeEvent::Message(_))
         ));
+    }
+
+    #[test]
+    fn a_member_change_names_its_line() {
+        for (change, message_id) in [
+            ("AddMember", json!("178")),
+            ("MemberLeft", json!("178")),
+            ("PictureUpdate", json!(null)),
+        ] {
+            let body = json!({"resourceType": "NewMessage", "resource": {"messagetype": format!("ThreadActivity/{change}"), "id": "178",
+                "conversationLink": "conversations/19:abc@thread.v2"}});
+            let payload = notification_payload("messaging", Some(&body), 5).unwrap();
+            assert_eq!(payload["eventKind"], "thread_activity");
+            assert_eq!(payload["messageId"], message_id, "{change}");
+        }
     }
 
     #[test]
