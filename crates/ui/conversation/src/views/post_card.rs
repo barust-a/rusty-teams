@@ -199,6 +199,7 @@ fn message_header(
         .child(author_name(index, author, profile_user))
         .child(
             div()
+                .flex_none()
                 .text_size(theme::text_caption())
                 .text_color(theme::text_muted())
                 .child(row.time.clone()),
@@ -219,6 +220,8 @@ fn author_name(index: usize, author: String, profile_user: Option<&str>) -> Stat
         div().id(ElementId::Name(format!("post-author-{index}").into())),
         profile_user,
     )
+    .min_w_0()
+    .truncate()
     .text_size(theme::text_label())
     .font_weight(FontWeight::SEMIBOLD)
     .text_color(theme::text())

@@ -6562,10 +6562,37 @@ pub(crate) mod frames {
 
     #[gpui_kit::test]
     fn a_reply_that_mentions_me_has_the_mark_in_its_post(cx: &mut TestAppContext) {
-        let mut visual = open_channel(cx, MENTION_MARK_TAG);
-        let card = visual.debug_bounds(POST_CARD_TAG).expect("post");
-        let mark = visual.debug_bounds(MENTION_MARK_TAG).expect("mark");
-        assert!(inside_horizontally(card, mark), "{mark:?} in {card:?}");
+        let (handle, state) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.), px(800.)));
+        for long_names in [false, true] {
+            visual.update(|_, cx| {
+                state.update(cx, |state, cx| {
+                    if long_names {
+                        give_authors_long_names(&state.store, PINNED_CHANNEL);
+                        let conversation_id = PINNED_CHANNEL.to_owned();
+                        let changed = teams_core::CoreEvent::MessagesChanged { conversation_id };
+                        state.apply(crate::backend::BackendEvent::Core(changed), cx);
+                    }
+                    state.select(Selection::Channel(PINNED_CHANNEL.to_owned()), cx)
+                })
+            });
+            collect(&mut visual, Some(MENTION_MARK_TAG));
+            let card = visual.debug_bounds(POST_CARD_TAG).expect("post");
+            let mark = visual.debug_bounds(MENTION_MARK_TAG).expect("mark");
+            assert!(inside_horizontally(card, mark), "{mark:?} in {card:?}");
+            let at_the_edge = card.right() - mark.right() < px(60.);
+            assert_eq!(at_the_edge, long_names, "{mark:?} in {card:?}");
+        }
+    }
+
+    fn give_authors_long_names(store: &store::Store, conversation_id: &str) {
+        let mut messages = store.messages(conversation_id, None, 200).expect("posts");
+        for message in &mut messages {
+            message.sender_id = None;
+            message.sender_name = Some("Extraordinarily".repeat(20));
+        }
+        store.upsert_messages(&messages).expect("stored");
     }
 
     #[gpui_kit::test]

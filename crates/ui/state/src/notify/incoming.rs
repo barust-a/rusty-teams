@@ -439,7 +439,8 @@ pub(crate) fn mentions_me(record: &MessageRecord, my_user_id: Option<&str>) -> b
     };
     teams_core::mentions(record)
         .iter()
-        .any(|mention| mention.user_id.as_deref() == Some(me))
+        .filter_map(|mention| mention.user_id.as_deref())
+        .any(|user_id| app_ui_kit::search_filters::same_user(user_id, me))
 }
 
 pub fn preview_of(record: &MessageRecord) -> Preview {
@@ -1022,6 +1023,7 @@ mod tests {
         let found = collect_one(message.clone(), &Store::open_in_memory().unwrap());
         assert!(found.mentions_me);
         assert_eq!(found.kind, ChatKind::Group { member_count: 5 });
+        assert!(mentions_me(&message, Some("ME")), "ids differ in case");
         let other = build_incoming(
             &message,
             &Store::open_in_memory().unwrap(),
