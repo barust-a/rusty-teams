@@ -2517,12 +2517,12 @@ async fn a_complete_email_finds_only_the_person_who_has_it() {
     *fake.suggested_people.lock().unwrap() = vec![contact];
 
     let email = "Ada@Other.example ";
+    let suggestions = engine.server_suggestions(&session, email).await.unwrap();
+    assert_eq!(ids(suggestions.people), [ada_id.clone(), None]);
     assert_eq!(
         ids(engine.people_with_email(email).await),
         std::slice::from_ref(&ada_id)
     );
-    let suggestions = engine.server_suggestions(&session, email).await.unwrap();
-    assert_eq!(ids(suggestions.people), [ada_id.clone(), None]);
 
     // Nor do the best matches of Teams come before them.
     let named = |id: &str| substrate_search::SearchPerson {

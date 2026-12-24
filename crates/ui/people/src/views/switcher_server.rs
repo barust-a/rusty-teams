@@ -202,10 +202,12 @@ fn server_people(
     index: &PeopleIndex,
     known: &HashMap<&str, &Candidate>,
 ) -> Vec<Candidate> {
+    let mut seen = HashSet::new();
     suggestions
         .people
         .iter()
         .filter_map(|person| top_person(person, index, known))
+        .filter(|chat| seen.insert(chat.selection.conversation_id().to_owned()))
         .take(MAX_TOP_PEOPLE)
         .collect()
 }
@@ -613,6 +615,23 @@ mod tests {
         let order = in_server_order(&suggestions, &[], &all, &index(&chats), 5);
         let titles: Vec<&str> = order.iter().map(|row| row.title.as_str()).collect();
         assert_eq!(titles, ["Budget", "Grace", "Ada"]);
+    }
+
+    #[test]
+    fn a_person_listed_twice_takes_only_one_place() {
+        use super::super::switcher_people::tests::{candidates, chat, index};
+
+        let chats = ["Ada", "Grace", "Linus"].map(|name| chat("oneOnOne", name, &[name]));
+        let suggestions = Suggestions {
+            people: ["ada", "ada", "grace", "linus"]
+                .map(|id| person(id, id))
+                .into(),
+            ..Default::default()
+        };
+        let all = candidates(&chats);
+        let order = in_server_order(&suggestions, &[], &all, &index(&chats), 5);
+        let titles: Vec<&str> = order.iter().map(|row| row.title.as_str()).collect();
+        assert_eq!(titles, ["Ada", "Grace", "Linus"]);
     }
 
     #[test]
