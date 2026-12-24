@@ -1741,6 +1741,74 @@ pub(crate) mod frames {
         }
     }
 
+    /// At 640 px, or 800 px where the "Write with Copilot" button shows, in every language.
+    #[gpui_kit::test]
+    fn rows_of_a_narrow_chat_end_inside_it(cx: &mut TestAppContext) {
+        use crate::agents::{DONE_RUN_DISMISS_TAG, FAILED_RUN_DISMISS_TAG, RUN_CHIP_TAG};
+        use crate::views::composer::rewrite::{
+            ADJUST_CHIP_TAG, ADJUST_MENU_TAG, REWRITE_BUTTON_TAG, REWRITE_CLOSE_TAG,
+        };
+        const NARROW: f32 = 640.;
+        const COPILOT: f32 = 800.;
+        let _lock = crate::i18n::locale_test_lock();
+        let _reset = LocaleReset;
+        let (handle, app) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.update(|_, cx| {
+            // Shows "Open session" too.
+            let runs = cx.global::<crate::agents::AgentRunsHandle>().0.clone();
+            runs.update(cx, |runs, cx| {
+                runs.update_settings(
+                    |settings| settings.agents[0].open_session_command = "open {session_id}".into(),
+                    cx,
+                )
+            });
+        });
+        let show = |visual: &mut VisualTestContext, selection: Selection, width: f32| {
+            visual.simulate_resize(size(px(width), px(800.)));
+            visual.update(|_, cx| app.update(cx, |state, cx| state.select(selection, cx)));
+        };
+        let ends_inside = |visual: &mut VisualTestContext, tag: &'static str, locale: &str| {
+            collect(visual, Some(tag));
+            let main = visual.debug_bounds("shell/islands/main").expect("main");
+            let row = visual.debug_bounds(tag).expect("the row");
+            assert!(
+                row.right() <= main.right(),
+                "{locale}: {tag} {} ends outside {}",
+                describe(row),
+                describe(main)
+            );
+            row
+        };
+        let chat = Selection::Chat(PROPOSAL_CHAT.to_owned());
+        for locale in app_base::ui_locale::available_locales() {
+            app_base::ui_locale::apply_locale(locale);
+            show(
+                &mut visual,
+                Selection::Channel("demo-channel-1-2".to_owned()),
+                NARROW,
+            );
+            ends_inside(&mut visual, THREAD_FOOTER_TAG, locale);
+            show(&mut visual, chat.clone(), NARROW);
+            for tag in [DONE_RUN_DISMISS_TAG, FAILED_RUN_DISMISS_TAG, RUN_CHIP_TAG] {
+                ends_inside(&mut visual, tag, locale);
+            }
+
+            show(&mut visual, chat.clone(), COPILOT);
+            let button = ends_inside(&mut visual, REWRITE_BUTTON_TAG, locale);
+            visual.simulate_click(button.center(), Default::default());
+            let adjust = ends_inside(&mut visual, ADJUST_CHIP_TAG, locale);
+            let close = ends_inside(&mut visual, REWRITE_CLOSE_TAG, locale);
+            assert!(!adjust.intersects(&close), "{locale}");
+            visual.simulate_click(adjust.center(), Default::default());
+            let menu = ends_inside(&mut visual, ADJUST_MENU_TAG, locale);
+            assert!(menu.bottom() <= adjust.top(), "{locale}");
+            visual.simulate_keystrokes("escape");
+            collect(&mut visual, None);
+            assert!(visual.debug_bounds(REWRITE_CLOSE_TAG).is_none(), "{locale}");
+        }
+    }
+
     #[gpui_kit::test]
     fn a_channel_header_keeps_its_name_beside_the_tabs(cx: &mut TestAppContext) {
         use crate::app_state::MessageJump;
