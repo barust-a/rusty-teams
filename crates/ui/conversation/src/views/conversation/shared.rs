@@ -20,8 +20,8 @@ use crate::notice::short_error;
 use crate::runtime;
 use crate::views::attachment_tray::{display_name, read_attachment};
 use crate::views::channel_tabs::{
-    ChannelPane, TabAction, TabBarActions, fallback_tab_link, header_title_width, render_tab_bar,
-    tab_action,
+    ChannelPane, TabAction, TabBarActions, chat_tabs_width, fallback_tab_link, folded_tabs_width,
+    render_tab_bar, shown_tabs_width, tab_action,
 };
 use crate::views::shared_tab::{
     LibraryView, Listing, MessagesView, SharedCommand, SharedRun, SharedScope, render_library,
@@ -162,21 +162,40 @@ impl ConversationView {
         }
     }
 
+    /// What the tabs need beside the title. `None` for a chat that folds its buttons instead.
+    pub(super) fn tabs_min_width(&self, cx: &App) -> Option<f32> {
+        if self.channel_id().is_some() {
+            return Some(folded_tabs_width(&self.channel_tabs));
+        }
+        if self.foldable_chat_id().is_some() {
+            return None;
+        }
+        Some(chat_tabs_width(self.has_recap_tab(cx)))
+    }
+
+    fn room_beside_title(&self, window: &Window, cx: &App) -> f32 {
+        self.title_and_tabs_room(window, cx) - self.title_width(cx)
+    }
+
+    /// What the tabs take beside the title. `None` for a chat that folds its buttons instead.
+    pub(super) fn tabs_width(&self, window: &Window, cx: &App) -> Option<f32> {
+        if self.channel_id().is_none() {
+            return self.tabs_min_width(cx);
+        }
+        let available = self.room_beside_title(window, cx);
+        Some(shown_tabs_width(&self.channel_tabs, available))
+    }
+
     pub(super) fn render_tab_bar(
         &self,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         self.channel_id().filter(|_| self.in_feed())?;
-        let title = self
-            .current
-            .as_ref()
-            .map_or("", |current| current.title.as_str());
-        let row = self.header_width(window, cx) - 2. * super::HEADER_PADDING;
         let available = if self.tabs_below_title(window, cx) {
-            row
+            self.header_width(window, cx) - 2. * super::HEADER_PADDING
         } else {
-            row - super::HEADER_LEAD_SIZE - 2. * super::HEADER_GAP - header_title_width(title)
+            self.room_beside_title(window, cx)
         };
         let view = cx.weak_entity();
         let select = Rc::new(move |pane, cx: &mut App| {
