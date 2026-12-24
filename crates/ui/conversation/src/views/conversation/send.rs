@@ -285,6 +285,44 @@ impl ConversationView {
     ) {
         self.send_as(new_outbox_id(), outgoing, Some(root_id), window, cx);
     }
+    fn demo_fake_send(&mut self, id: String, outgoing: Outgoing, cx: &mut Context<Self>) {
+        let state = self.app.read(cx);
+        let store = state.store.clone();
+        let Some(current) = self.current.as_ref() else { return };
+        let conversation = current.selection.conversation_id().to_owned();
+        let Some(chat) = state.sidebar.chats.iter().find(|c| c.id == conversation).cloned() else { return };
+        let now = Utc::now();
+        let text = outgoing.text().to_string();
+        let record = |text: &str, at: DateTime<Utc>, other: bool| {
+            let mut m = crate::demo::send_in_chat(&chat, text, &format!("<p>{text}</p>"), at).1;
+            if other { m.sender_id = Some("demo-other".into()); m.sender_name = Some("Tobias Klein".into()); }
+            m
+        };
+        if text.trim() == "seed" {
+            let rows: Vec<_> = ["Can you look at the build?", "Sure, which one?", "The nightly one, it is red since noon", "Found it, a missing file", "Great, thank you!", "It is green again", "Perfect", "See you tomorrow"]
+                .iter().enumerate()
+                .map(|(i, t)| record(t, now - chrono::Duration::hours(24) + chrono::Duration::minutes(3 * i as i64), i % 2 == 0)).collect();
+            store.upsert_messages(&rows).unwrap();
+            self.rebuild(false, cx);
+            return;
+        }
+        let incoming = text.trim() == "in";
+        if !incoming {
+            self.push_pending(id.clone(), now, &outgoing, None, cx);
+            self.rebuild(false, cx);
+        }
+        let copy = record(if incoming { "Good morning! Is the release out?" } else { &text }, now, incoming);
+        let wait = if incoming { 1000 } else { 700 };
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(std::time::Duration::from_millis(wait)).await;
+            store.upsert_messages(std::slice::from_ref(&copy)).unwrap();
+            this.update(cx, |view, cx| {
+                view.pending.retain(|row| row.key != id);
+                view.pending_outgoing.remove(&id);
+                view.rebuild(false, cx);
+            }).ok();
+        }).detach();
+    }
     pub(super) fn send_as(
         &mut self,
         id: String,
@@ -303,6 +341,10 @@ impl ConversationView {
         let Some(current) = self.current.as_ref() else {
             return;
         };
+        if mode.demo {
+            self.demo_fake_send(id, outgoing, cx);
+            return;
+        }
         if mode.read_only || mode.demo {
             self.restore_unsent(
                 &crate::i18n::tr("conversation.notice.read_only_nothing_sent"),
