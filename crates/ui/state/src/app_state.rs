@@ -2928,8 +2928,6 @@ impl AppState {
                     // open conversation again on a sidebar event.
                     self.work_read_marks.connection_back();
                     cx.emit(AppEvent::Sidebar);
-                    // Teams may not have answered at the start; an answer it gave is reused.
-                    self.refresh_copilot_licence(cx);
                 }
             }
             BackendEvent::BrowserSignIn(sign_in) => {
@@ -3129,6 +3127,7 @@ impl AppState {
                     return;
                 }
                 self.apply_recording_rights();
+                self.changed(cx);
                 cx.emit(AppEvent::Status);
             }
             BackendEvent::Opener(opener) => {
@@ -3181,6 +3180,10 @@ impl AppState {
                             crate::diagnostics::record("attachments: discard retry interrupted");
                         }
                     });
+                }
+                if full {
+                    // Teams may not have answered before the sign-in; an answer it gave is reused.
+                    self.refresh_copilot_licence(cx);
                 }
                 let first = self.last_sync.is_none();
                 self.last_sync = Some(at);
