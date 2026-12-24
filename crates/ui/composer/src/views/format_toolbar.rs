@@ -407,7 +407,7 @@ pub enum Mode<'a> {
     Bar {
         state: &'a dyn Fn(FormatButton) -> ButtonState,
         on_press: PressHandler,
-        overlay: &'a mut dyn FnMut(FormatButton) -> Option<AnyElement>,
+        overlay: &'a mut dyn FnMut(FormatButton) -> Option<Overlay>,
     },
     Link {
         field: &'a Entity<InputState>,
@@ -416,11 +416,17 @@ pub enum Mode<'a> {
     },
 }
 
+/// The open menu of a button.
+pub struct Overlay {
+    pub menu: AnyElement,
+    pub above: bool,
+}
+
 pub(super) fn button(
     format: FormatButton,
     state: ButtonState,
     on_press: PressHandler,
-    overlay: Option<AnyElement>,
+    overlay: Option<Overlay>,
 ) -> Stateful<Div> {
     let on = state.enabled && state.format == FormatState::On;
     let color = if on {
@@ -467,17 +473,22 @@ pub(super) fn button(
                 })
                 .on_click(move |_, window, cx| on_press(format, window, cx))
         })
-        .children(overlay.map(|overlay| overlay_above(overlay, BUTTON + GAP / 2.)))
+        .children(overlay.map(|overlay| overlay_beside(overlay, BUTTON + GAP / 2.)))
 }
 
-/// Below its button it would run into the window's bottom, be pushed up and cover the button.
-fn overlay_above(overlay: AnyElement, offset: f32) -> Div {
-    div().absolute().bottom(px(offset)).left_0().child(
+/// Opens to the side with more room. Pushed back into the window it would cover its button.
+fn overlay_beside(overlay: Overlay, offset: f32) -> Div {
+    let (place, anchor) = if overlay.above {
+        (div().bottom(px(offset)), Anchor::BottomLeft)
+    } else {
+        (div().top(px(offset)), Anchor::TopLeft)
+    };
+    place.absolute().left_0().child(
         deferred(
             anchored()
-                .anchor(Anchor::BottomLeft)
+                .anchor(anchor)
                 .snap_to_window_with_margin(px(GAP))
-                .child(overlay),
+                .child(overlay.menu),
         )
         .with_priority(2),
     )
@@ -495,7 +506,7 @@ fn groups_row<G: AsRef<[FormatButton]>>(
     groups: &[G],
     state: &dyn Fn(FormatButton) -> ButtonState,
     on_press: PressHandler,
-    overlay: &mut dyn FnMut(FormatButton) -> Option<AnyElement>,
+    overlay: &mut dyn FnMut(FormatButton) -> Option<Overlay>,
 ) -> Div {
     let mut row = h_flex().gap(px(BUTTON_GAP)).items_center();
     for (index, group) in groups.iter().enumerate() {
@@ -517,18 +528,18 @@ fn groups_row<G: AsRef<[FormatButton]>>(
 fn bar(
     state: &dyn Fn(FormatButton) -> ButtonState,
     on_press: PressHandler,
-    overlay: &mut dyn FnMut(FormatButton) -> Option<AnyElement>,
+    overlay: &mut dyn FnMut(FormatButton) -> Option<Overlay>,
 ) -> Div {
     groups_row(&SELECTION_GROUPS, state, on_press, overlay)
 }
 
-/// The format bar inside the composer box. `overlay` puts a popup above a button; the
+/// The format bar inside the composer box. `overlay` puts a menu beside a button; the
 /// More button's popup is the overflow menu, built with `render_overflow_menu`.
 pub fn render_format_bar(
     fit: &BarFit,
     state: &dyn Fn(FormatButton) -> ButtonState,
     on_press: PressHandler,
-    overlay: &mut dyn FnMut(FormatButton) -> Option<AnyElement>,
+    overlay: &mut dyn FnMut(FormatButton) -> Option<Overlay>,
 ) -> Div {
     let row = groups_row(&fit.visible, state, on_press.clone(), overlay);
     if menu_groups(&fit.overflow, state).is_empty() {
@@ -547,7 +558,7 @@ pub fn render_overflow_menu(
     groups: &[Vec<FormatButton>],
     state: &dyn Fn(FormatButton) -> ButtonState,
     on_press: PressHandler,
-    overlay: &mut dyn FnMut(FormatButton) -> Option<AnyElement>,
+    overlay: &mut dyn FnMut(FormatButton) -> Option<Overlay>,
 ) -> Div {
     let mut menu = v_flex().w(px(MENU_WIDTH)).py(px(MENU_PADDING));
     for (index, group) in menu_groups(groups, state).iter().enumerate() {
@@ -593,7 +604,7 @@ fn menu_row(
     format: FormatButton,
     state: ButtonState,
     on_press: PressHandler,
-    overlay: Option<AnyElement>,
+    overlay: Option<Overlay>,
 ) -> impl IntoElement {
     let on = state.enabled && state.format == FormatState::On;
     let color = if on {
@@ -638,7 +649,7 @@ fn menu_row(
                 .hover(|row| row.bg(theme::popup_hover()))
                 .on_click(move |_, window, cx| on_press(format, window, cx))
         })
-        .children(overlay.map(|overlay| overlay_above(overlay, MENU_ROW_HEIGHT)))
+        .children(overlay.map(|overlay| overlay_beside(overlay, MENU_ROW_HEIGHT)))
 }
 
 fn link_editor(field: &Entity<InputState>, refused: bool, on_apply: ApplyHandler) -> Div {

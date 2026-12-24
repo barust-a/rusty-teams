@@ -8,7 +8,7 @@ use super::LinkEditor;
 use super::StepKind;
 
 use super::super::actions::OpenSwitcher;
-use super::super::format_toolbar::{self, ButtonState, FormatButton};
+use super::super::format_toolbar::{self, ButtonState, FormatButton, Overlay};
 use super::format_menus::{FormatPopup, paragraph_label};
 use super::table::{CellFormat, TableLineMenu};
 use crate::i18n::tr;
@@ -456,6 +456,7 @@ impl Composer {
     pub(super) fn render_toolbar(
         &self,
         focused: bool,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let composer = cx.entity().downgrade();
@@ -506,9 +507,9 @@ impl Composer {
             None => {
                 let state_of = |button| ButtonState::enabled(self.format_state(button, &range));
                 let mut overlay = |button| match button {
-                    FormatButton::FontSize => {
-                        self.render_format_popup(FormatPopup::FontSize, None, cx)
-                    }
+                    FormatButton::FontSize => self
+                        .render_format_popup(FormatPopup::FontSize, None, cx)
+                        .map(|menu| self.menu_beside(menu, window)),
                     _ => None,
                 };
                 format_toolbar::render(
@@ -549,7 +550,26 @@ impl Composer {
         });
         format_toolbar::fit_groups(available, &format_toolbar::BAR_GROUPS)
     }
+    /// The message box of a chat is at the bottom of the window, that of a channel at the top.
+    pub(super) fn menu_beside(&self, menu: AnyElement, window: &Window) -> Overlay {
+        let middle = window.viewport_size().height / 2.;
+        let bounds = self.composer_bounds.get();
+        Overlay {
+            menu,
+            above: bounds.is_none_or(|bounds| bounds.center().y > middle),
+        }
+    }
     pub(super) fn render_format_overlay(
+        &self,
+        button: FormatButton,
+        overflow: &[Vec<FormatButton>],
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Overlay> {
+        let menu = self.render_format_menu(button, overflow, window, cx)?;
+        Some(self.menu_beside(menu, window))
+    }
+    fn render_format_menu(
         &self,
         button: FormatButton,
         overflow: &[Vec<FormatButton>],

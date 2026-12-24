@@ -437,7 +437,7 @@ impl Render for Composer {
         });
         let format_bar = format_open.then(|| self.render_format_bar(window, cx));
         let table_remove = (!format_open && self.in_table(window, cx))
-            .then(|| self.compact_table_remove_button(cx));
+            .then(|| self.compact_table_remove_button(window, cx));
         let actions = h_flex()
             .debug_selector(|| COMPOSER_ACTIONS_TAG.into())
             .flex_none()
@@ -1020,7 +1020,7 @@ impl Render for Composer {
                     .children(self.render_popup(window, cx))
                     .children(self.render_slash_popup(cx))
                     .children(self.render_emoji_popup(window, cx))
-                    .children(self.render_toolbar(focused, cx))
+                    .children(self.render_toolbar(focused, window, cx))
                     .children(self.render_code_language_menu(cx))
                     .children(self.render_schedule(cx))
                     .children(self.render_delivery_menu(cx))

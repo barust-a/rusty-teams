@@ -14,6 +14,7 @@ use crate::views::widgets::icon;
 
 pub const RUN_CHIP_TAG: &str = "agent-run-chip";
 pub const DONE_RUN_DISMISS_TAG: &str = "agent-run-chip/done/dismiss";
+pub const FAILED_RUN_TAG: &str = "agent-run-chip/failed";
 pub const FAILED_RUN_DISMISS_TAG: &str = "agent-run-chip/failed/dismiss";
 const CHIP_HEIGHT: f32 = 28.;
 const CHIP_MAX_WIDTH: f32 = 310.;
@@ -92,8 +93,10 @@ fn elapsed_text(run: &AgentRun) -> Div {
 }
 
 /// The buttons of a run that has ended go on in the next line where they don't fit.
+/// Without a fixed width the height would count a second line for a step that is cut short.
 fn wrap_buttons(row: Stateful<Div>) -> Stateful<Div> {
-    row.h_auto()
+    row.w(px(CHIP_MAX_WIDTH))
+        .h_auto()
         .py(px((CHIP_HEIGHT - BUTTON_HEIGHT) / 2.))
         .flex_wrap()
 }
@@ -169,6 +172,7 @@ fn chip_row(run: &AgentRun, fill: Hsla) -> Stateful<Div> {
             .child(dismiss_button(run_id).debug_selector(|| DONE_RUN_DISMISS_TAG.into())),
         RunState::Failed { .. } => {
             wrap_buttons(row)
+                .debug_selector(|| FAILED_RUN_TAG.into())
                 .child(icon(IconName::X, STATUS_ICON, theme::red_soft()))
                 .child(label(tr("agents.run.failed"), theme::red_tint()))
                 .child(ended_step_text(run.shown_step()))

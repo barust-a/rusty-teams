@@ -5582,27 +5582,31 @@ two https://c.d"
         });
     }
 
-    /// The message box at the bottom of the window, as in a chat.
-    struct AtTheBottom(gpui_kit::Entity<Composer>);
+    /// The message box at the bottom of the window, as in a chat, or at its top, as in a channel.
+    struct Placed {
+        composer: gpui_kit::Entity<Composer>,
+        bottom: bool,
+    }
 
-    impl gpui_kit::Render for AtTheBottom {
+    impl gpui_kit::Render for Placed {
         fn render(
             &mut self,
             _: &mut gpui_kit::Window,
             _: &mut gpui_kit::Context<Self>,
         ) -> impl gpui_kit::IntoElement {
-            use gpui_kit::{ParentElement as _, Styled as _};
+            use gpui_kit::{ParentElement as _, Styled as _, prelude::FluentBuilder as _};
 
             gpui_kit::div()
                 .size_full()
                 .flex()
                 .flex_col()
-                .justify_end()
-                .child(self.0.clone())
+                .when(self.bottom, |page| page.justify_end())
+                .child(self.composer.clone())
         }
     }
 
-    fn composer_at_the_bottom(
+    fn placed_composer(
+        bottom: bool,
         cx: &mut TestAppContext,
     ) -> (gpui_kit::AnyWindowHandle, gpui_kit::Entity<Composer>) {
         let (_, composer) = demo_composer(cx);
@@ -5610,13 +5614,21 @@ two https://c.d"
             gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
                 let app = composer.read(cx).app.clone();
                 let composer = cx.new(|cx| Composer::new(app, window, cx));
-                cx.new(|_| AtTheBottom(composer))
+                cx.new(|_| Placed { composer, bottom })
             })
             .unwrap()
         });
-        let composer = cx.read(|cx| host.read(cx).0.clone());
+        let composer = cx.read(|cx| host.read(cx).composer.clone());
         (handle, composer)
     }
+
+    const FORMAT_MENUS: [&str; 5] = [
+        "composer/format-Highlight",
+        "composer/format-FontColor",
+        "composer/format-FontSize",
+        "composer/format-ParagraphStyle",
+        "composer/format-Table",
+    ];
 
     /// Clicks a button and tells which menus are open afterwards.
     fn click_menu_button(
@@ -5638,7 +5650,7 @@ two https://c.d"
         use super::super::plus_menu::COMPOSER_PLUS_TAG;
         use super::super::rewrite::ADJUST_CHIP_TAG;
 
-        let (handle, composer) = composer_at_the_bottom(cx);
+        let (handle, composer) = placed_composer(true, cx);
         let mut visual = gpui_kit::VisualTestContext::from_window(handle, cx);
         composer.update(&mut visual, |composer, cx| {
             composer.conversation_id = Some("chat".to_owned());
@@ -5651,16 +5663,8 @@ two https://c.d"
             composer.set_format_bar(true, cx);
             composer.rewrite.open = true;
         });
-        for tag in [
-            COMPOSER_PLUS_TAG,
-            ATTACH_BUTTON_TAG,
-            ADJUST_CHIP_TAG,
-            "composer/format-Highlight",
-            "composer/format-FontColor",
-            "composer/format-FontSize",
-            "composer/format-ParagraphStyle",
-            "composer/format-Table",
-        ] {
+        let other_menus = [COMPOSER_PLUS_TAG, ATTACH_BUTTON_TAG, ADJUST_CHIP_TAG];
+        for tag in other_menus.into_iter().chain(FORMAT_MENUS) {
             for _ in 0..2 {
                 let opened = click_menu_button(&composer, &mut visual, tag);
                 assert_ne!(opened, OpenMenus::default(), "{tag} opens");
@@ -5671,10 +5675,27 @@ two https://c.d"
     }
 
     #[gpui_kit::test]
+    fn a_format_menu_leaves_its_button_free_at_the_top_of_a_window(cx: &mut TestAppContext) {
+        use super::super::menu_press::OpenMenus;
+
+        let (handle, composer) = placed_composer(false, cx);
+        let mut visual = gpui_kit::VisualTestContext::from_window(handle, cx);
+        composer.update(&mut visual, |composer, cx| {
+            composer.set_format_bar(true, cx)
+        });
+        for tag in FORMAT_MENUS {
+            let opened = click_menu_button(&composer, &mut visual, tag);
+            assert_ne!(opened, OpenMenus::default(), "{tag} opens");
+            let closed = click_menu_button(&composer, &mut visual, tag);
+            assert_eq!(closed, OpenMenus::default(), "{tag} closes");
+        }
+    }
+
+    #[gpui_kit::test]
     fn a_click_on_another_button_moves_to_its_menu(cx: &mut TestAppContext) {
         use super::super::format_menus::FormatPopup;
 
-        let (handle, composer) = composer_at_the_bottom(cx);
+        let (handle, composer) = placed_composer(true, cx);
         let mut visual = gpui_kit::VisualTestContext::from_window(handle, cx);
         composer.update(&mut visual, |composer, cx| {
             composer.set_format_bar(true, cx)
@@ -5693,7 +5714,7 @@ two https://c.d"
     fn a_menu_within_more_options_closes_first(cx: &mut TestAppContext) {
         use super::super::menu_press::OpenMenus;
 
-        let (handle, composer) = composer_at_the_bottom(cx);
+        let (handle, composer) = placed_composer(true, cx);
         let mut visual = gpui_kit::VisualTestContext::from_window(handle, cx);
         visual.simulate_resize(gpui_kit::size(gpui_kit::px(420.), gpui_kit::px(900.)));
         composer.update(&mut visual, |composer, cx| {

@@ -1744,7 +1744,9 @@ pub(crate) mod frames {
     /// At 640 px, or 800 px where the "Write with Copilot" button shows, in every language.
     #[gpui_kit::test]
     fn rows_of_a_narrow_chat_end_inside_it(cx: &mut TestAppContext) {
-        use crate::agents::{DONE_RUN_DISMISS_TAG, FAILED_RUN_DISMISS_TAG, RUN_CHIP_TAG};
+        use crate::agents::{
+            DONE_RUN_DISMISS_TAG, FAILED_RUN_DISMISS_TAG, FAILED_RUN_TAG, RUN_CHIP_TAG,
+        };
         use crate::views::composer::rewrite::{
             ADJUST_CHIP_TAG, ADJUST_MENU_TAG, REWRITE_BUTTON_TAG, REWRITE_CLOSE_TAG,
         };
@@ -1754,6 +1756,12 @@ pub(crate) mod frames {
         let _reset = LocaleReset;
         let (handle, app) = mount(cx);
         let mut visual = VisualTestContext::from_window(handle, cx);
+        let chat = Selection::Chat(PROPOSAL_CHAT.to_owned());
+        visual.update(|_, cx| app.update(cx, |state, cx| state.select(chat.clone(), cx)));
+        collect(&mut visual, None);
+        let failed = visual.debug_bounds(FAILED_RUN_TAG).expect("the failed run");
+        let dismiss = visual.debug_bounds(FAILED_RUN_DISMISS_TAG).expect("its x");
+        assert_eq!(failed.center().y, dismiss.center().y, "one line");
         visual.update(|_, cx| {
             // Shows "Open session" too.
             let runs = cx.global::<crate::agents::AgentRunsHandle>().0.clone();
@@ -1780,7 +1788,6 @@ pub(crate) mod frames {
             );
             row
         };
-        let chat = Selection::Chat(PROPOSAL_CHAT.to_owned());
         for locale in app_base::ui_locale::available_locales() {
             app_base::ui_locale::apply_locale(locale);
             show(
@@ -1793,6 +1800,10 @@ pub(crate) mod frames {
             for tag in [DONE_RUN_DISMISS_TAG, FAILED_RUN_DISMISS_TAG, RUN_CHIP_TAG] {
                 ends_inside(&mut visual, tag, locale);
             }
+            let failed = ends_inside(&mut visual, FAILED_RUN_TAG, locale);
+            let dismiss = ends_inside(&mut visual, FAILED_RUN_DISMISS_TAG, locale);
+            let below = failed.bottom() - dismiss.bottom();
+            assert!(below < px(8.), "{locale}: {below:?} left empty below");
 
             show(&mut visual, chat.clone(), COPILOT);
             let button = ends_inside(&mut visual, REWRITE_BUTTON_TAG, locale);

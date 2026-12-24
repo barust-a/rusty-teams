@@ -886,7 +886,11 @@ impl Composer {
         self.edit_table(edit.unwrap_or(menu.chosen()), window, cx);
     }
 
-    pub(super) fn compact_table_remove_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn compact_table_remove_button(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         use crate::views::format_toolbar::{self, ButtonState, FormatButton};
         use teams_core::FormatState;
 
@@ -907,7 +911,8 @@ impl Composer {
                     cx.notify();
                 });
             }),
-            self.render_table_menu(kind, cx),
+            self.render_table_menu(kind, cx)
+                .map(|menu| self.menu_beside(menu, window)),
         )
         .debug_selector(|| "composer/table-remove".into())
     }
