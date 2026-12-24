@@ -498,9 +498,11 @@ pub fn render_recap(view: RecapView, run: &RecapRun) -> AnyElement {
             .flex()
             .items_center()
             .justify_center()
+            .px(px(SIDE_PADDING))
+            .text_center()
             .text_size(theme::text_label())
             .text_color(theme::text_muted())
-            .child(empty_recap())
+            .child(div().min_w_0().child(empty_recap()))
             .into_any_element()
     } else {
         v_flex()
