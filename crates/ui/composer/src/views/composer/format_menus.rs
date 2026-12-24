@@ -176,7 +176,8 @@ impl Composer {
     pub(super) fn toggle_format_popup(&mut self, popup: FormatPopup, cx: &mut Context<Self>) {
         self.table_picker = None;
         self.table_menu = None;
-        self.format_popup = (self.format_popup != Some(popup)).then_some(popup);
+        let open = [self.format_popup, self.menus_at_press.format_popup].contains(&Some(popup));
+        self.format_popup = (!open).then_some(popup);
         if self.format_bar_open() {
             self.toolbar_dismissed = Some(self.selection(cx));
         }
@@ -187,7 +188,7 @@ impl Composer {
         self.table_picker = None;
         self.table_menu = None;
         self.format_popup = None;
-        self.format_overflow = !self.format_overflow;
+        self.format_overflow = !(self.format_overflow || self.menus_at_press.format_overflow);
         cx.notify();
     }
 

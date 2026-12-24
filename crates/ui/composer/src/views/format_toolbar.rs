@@ -430,6 +430,7 @@ pub(super) fn button(
     };
     div()
         .id(ElementId::Name(format!("format-{format:?}").into()))
+        .debug_selector(move || format!("composer/format-{format:?}"))
         .relative()
         .w(px(format.width()))
         .h(px(BUTTON))
@@ -466,13 +467,15 @@ pub(super) fn button(
                 })
                 .on_click(move |_, window, cx| on_press(format, window, cx))
         })
-        .children(overlay.map(|overlay| overlay_below(overlay, BUTTON + GAP / 2.)))
+        .children(overlay.map(|overlay| overlay_above(overlay, BUTTON + GAP / 2.)))
 }
 
-fn overlay_below(overlay: AnyElement, offset: f32) -> Div {
-    div().absolute().top(px(offset)).left_0().child(
+/// Below its button it would run into the window's bottom, be pushed up and cover the button.
+fn overlay_above(overlay: AnyElement, offset: f32) -> Div {
+    div().absolute().bottom(px(offset)).left_0().child(
         deferred(
             anchored()
+                .anchor(Anchor::BottomLeft)
                 .snap_to_window_with_margin(px(GAP))
                 .child(overlay),
         )
@@ -519,7 +522,7 @@ fn bar(
     groups_row(&SELECTION_GROUPS, state, on_press, overlay)
 }
 
-/// The format bar inside the composer box. `overlay` hangs a popup under a button; the
+/// The format bar inside the composer box. `overlay` puts a popup above a button; the
 /// More button's popup is the overflow menu, built with `render_overflow_menu`.
 pub fn render_format_bar(
     fit: &BarFit,
@@ -606,6 +609,7 @@ fn menu_row(
         .id(ElementId::Name(
             format!("format-overflow-{format:?}").into(),
         ))
+        .debug_selector(move || format!("composer/format-{format:?}"))
         .relative()
         .mx(px(MENU_PADDING))
         .h(px(MENU_ROW_HEIGHT))
@@ -634,7 +638,7 @@ fn menu_row(
                 .hover(|row| row.bg(theme::popup_hover()))
                 .on_click(move |_, window, cx| on_press(format, window, cx))
         })
-        .children(overlay.map(|overlay| overlay_below(overlay, MENU_ROW_HEIGHT)))
+        .children(overlay.map(|overlay| overlay_above(overlay, MENU_ROW_HEIGHT)))
 }
 
 fn link_editor(field: &Entity<InputState>, refused: bool, on_apply: ApplyHandler) -> Div {
