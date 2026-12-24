@@ -37,7 +37,7 @@ use crate::chat_actions::TITLE_LIMIT;
 use crate::chat_filter::{ChatFilter, ChatFilterPill, filtered_sections, has_no_matches};
 use crate::data::{AvatarState, Directory, FAVORITES_PLACEHOLDER_ID, is_pending_folder};
 use crate::format;
-use crate::i18n::{tr, tr_args};
+use crate::i18n::{tr, tr_args, tr_shortcut};
 use crate::local_previews::LocalPreview;
 use crate::notice::truncated;
 use crate::settings_section::SettingsSection;
@@ -966,7 +966,9 @@ impl SidebarView {
             .cursor_pointer()
             .when(active, |button| button.bg(theme::popup_hover()))
             .hover(|button| button.bg(theme::popup_hover()))
-            .tooltip(|window, cx| Tooltip::new(tr("sidebar.new_chat_shortcut")).build(window, cx))
+            .tooltip(|window, cx| {
+                Tooltip::new(tr_shortcut("sidebar.new_chat_shortcut")).build(window, cx)
+            })
             .child(icon(IconName::Pencil, 16., theme::text_soft()))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.state.update(cx, |state, cx| state.start_new_chat(cx));
