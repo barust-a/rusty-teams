@@ -18,6 +18,7 @@ use super::call_record::{record_items, transcript_and_settings_items};
 use super::call_toolbar::{split_chevron, tool_face, tool_trigger};
 use super::call_view::{BANNER_HEIGHT, MUTE_BADGE_INSET, MUTE_BADGE_SIZE};
 use super::camera_menu::{CameraMenu, MENU_WIDTH, background_items};
+use super::hand_badge::{RaisedHand, hand_badge, hand_outline};
 use super::widgets::{Corner, corner_badge, count_badge, icon};
 use crate::app_state::AppState;
 use crate::call::{CAPTION_SHOWN, CallModel, CaptionPosition, Focus, contain_size};
@@ -799,7 +800,7 @@ pub fn render_focus_stage(
     let call = state.call.as_ref()?;
     let model = &call.model;
     let me = state.directory.me.as_ref();
-    let (name, user_id, speaking, muted, key, caption) = if focus.own {
+    let (name, user_id, speaking, muted, key, caption, hand) = if focus.own {
         (
             tr("common.you"),
             me.map(|person| person.user_id.clone()),
@@ -807,6 +808,7 @@ pub fn render_focus_stage(
             model.muted,
             VideoKey::LocalCamera,
             None,
+            RaisedHand::own(model),
         )
     } else {
         let tile = model.tiles.iter().find(|tile| tile.mri == focus.mri)?;
@@ -817,6 +819,7 @@ pub fn render_focus_stage(
             tile.muted,
             VideoKey::Person(tile.mri.clone()),
             model.tile_caption(tile),
+            RaisedHand::of(model, tile),
         )
     };
     let image: Option<Arc<RenderImage>> =
@@ -867,12 +870,18 @@ pub fn render_focus_stage(
             transparent_black()
         })
         .child(picture)
+        .children(
+            hand.as_ref()
+                .map(|_| hand_outline(FOCUS_RADIUS - FOCUS_BORDER)),
+        )
         .child(
             h_flex()
                 .absolute()
                 .top(px(12.))
                 .left(px(12.))
                 .gap(px(6.))
+                .items_center()
+                .children(hand.map(|hand| hand_badge(&hand, false)))
                 .when(focus.spotlight, |chips| chips.child(spotlight_chip()))
                 .when(focus.pinned, |chips| chips.child(pin_chip())),
         )
@@ -940,4 +949,77 @@ pub fn captions_hint_chip(model: &CallModel) -> Option<AnyElement> {
             )
             .into_any_element(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::time::Instant;
+
+    use gpui_kit::{
+        AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, TestAppContext,
+        Window, div,
+    };
+    use store::Store;
+
+    use super::{Focus, render_focus_stage};
+    use crate::app_state::{AppState, Mode};
+    use crate::call::Tile;
+    use crate::views::hand_badge::{HAND_BADGE, HAND_OUTLINE};
+
+    struct Enlarged {
+        app: Entity<AppState>,
+        own: bool,
+    }
+
+    impl Render for Enlarged {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let focus = Focus {
+                mri: "8:orgid:ada".to_owned(),
+                own: self.own,
+                spotlight: true,
+                pinned: true,
+            };
+            let state = self.app.read(cx);
+            let size = (640., 360.);
+            div().children(render_focus_stage(
+                &self.app,
+                state,
+                &focus,
+                size,
+                Instant::now(),
+            ))
+        }
+    }
+
+    #[gpui_kit::test]
+    fn the_enlarged_person_shows_a_raised_hand(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        // The test call answers from its own network thread.
+        cx.executor().allow_parking();
+        for own in [true, false] {
+            for hand in [Some(3), None] {
+                let store = Arc::new(Store::open_in_memory().unwrap());
+                let mode = Mode {
+                    demo: true,
+                    ..Default::default()
+                };
+                let app = cx.new(|_| AppState::new(store, mode));
+                app.update(cx, |state, cx| {
+                    state.start_test_call(cx);
+                    let model = &mut state.call.as_mut().unwrap().model;
+                    let mut ada = Tile::invited("8:orgid:ada", "Ada");
+                    ada.hand = hand.filter(|_| !own);
+                    model.tiles = vec![ada];
+                    model.own_hand = hand.filter(|_| own);
+                });
+                let (_, cx) = cx.add_window_view(|_, _| Enlarged { app, own });
+                cx.update(|window, cx| window.draw(cx).clear(cx));
+                for part in [HAND_BADGE, HAND_OUTLINE] {
+                    let shown = cx.debug_bounds(part).is_some();
+                    assert_eq!(shown, hand.is_some(), "{part}, own {own}, {hand:?}");
+                }
+            }
+        }
+    }
 }
