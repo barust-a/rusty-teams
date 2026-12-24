@@ -63,6 +63,7 @@ use super::format_toolbar::FormatButton;
 use super::fun_picker::{FunPicker, FunPickerEvent};
 use super::link_preview::ComposeLink;
 use super::submitted_text::submitted_text;
+use crate::active_locale::{ActiveLocale, follow_placeholder};
 use crate::app_state::{AppEvent, AppState};
 use crate::emoji;
 use crate::i18n::tr;
@@ -316,6 +317,7 @@ pub struct Composer {
     cloud_picker: Option<(Entity<cloud_picker::CloudPicker>, Subscription)>,
     delivery_menu: bool,
     plus_menu: bool,
+    _placeholder: Subscription,
     _subscriptions: [Subscription; 6],
 }
 
@@ -354,6 +356,7 @@ impl Composer {
                 .submit_on_enter(true)
                 .placeholder(tr("composer.placeholder"))
         });
+        let placeholder = follow_placeholder(&input, || tr("composer.placeholder"), window, cx);
         let subscription = cx.subscribe_in(&input, window, Self::on_input_event);
         let observer = cx.observe_in(&input, window, |this, _, window, cx| {
             this.track_spelling_input(cx);
@@ -369,12 +372,11 @@ impl Composer {
         let emoji_observer = cx.subscribe_in(&app, window, Self::on_emoji_event);
         let fun_picker = cx.new(|cx| FunPicker::new(app.clone(), window, cx));
         let picker_subscription = cx.subscribe_in(&fun_picker, window, Self::on_fun_pick);
-        let locale_observer =
-            cx.observe_global::<crate::active_locale::ActiveLocale>(|this, cx| {
-                this.emoji_popup = None;
-                this.update_emoji(cx);
-                cx.notify();
-            });
+        let locale_observer = cx.observe_global::<ActiveLocale>(|this, cx| {
+            this.emoji_popup = None;
+            this.update_emoji(cx);
+            cx.notify();
+        });
         let spelling_decorations = input.update(cx, |state, cx| {
             state.create_decorations_collection(Vec::new(), cx)
         });
@@ -473,6 +475,7 @@ impl Composer {
             cloud_picker: None,
             delivery_menu: false,
             plus_menu: false,
+            _placeholder: placeholder,
             _subscriptions: [
                 subscription,
                 observer,
@@ -1233,10 +1236,17 @@ impl Composer {
         self
     }
 
-    pub fn set_placeholder(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let text = text.to_owned();
-        self.input
-            .update(cx, |state, cx| state.set_placeholder(text, window, cx));
+    /// `placeholder` runs again when the language changes.
+    pub fn set_placeholder(
+        &mut self,
+        placeholder: impl Fn() -> String + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.input.update(cx, |state, cx| {
+            state.set_placeholder(placeholder(), window, cx)
+        });
+        self._placeholder = follow_placeholder(&self.input, placeholder, window, cx);
     }
 
     pub fn set_conversation(
@@ -1245,7 +1255,7 @@ impl Composer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.set_placeholder(&tr("composer.placeholder"), window, cx);
+        self.set_placeholder(|| tr("composer.placeholder"), window, cx);
         if self.conversation_id.as_deref() != Some(conversation_id) {
             self.save_draft_now(cx);
             self.preserve_stored_draft = None;
