@@ -31,7 +31,7 @@ mod emoji_pictures;
 mod format_menus;
 pub mod plus_menu;
 mod post;
-mod rewrite;
+pub mod rewrite;
 pub use post::SUBJECT_PLACEHOLDER;
 #[cfg(any(test, feature = "test-support"))]
 pub use post::{

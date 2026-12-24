@@ -17,6 +17,9 @@ use app_ui_kit::spinner::spinner;
 
 pub const REWRITE_BUTTON_TAG: &str = "composer/actions/copilot";
 pub const REWRITE_PANEL_TAG: &str = "composer/copilot";
+pub const REWRITE_CLOSE_TAG: &str = "composer-copilot-close";
+pub const ADJUST_MENU_TAG: &str = "composer-copilot-adjust-menu";
+pub const ADJUST_CHIP_TAG: &str = "composer-copilot-adjust";
 const BUTTON_LABEL: &str = "composer.rewrite.button";
 const REWRITE_SYSTEM: &str = "You rewrite a Teams chat draft. Reply with only the new message text. Keep the meaning. Do not add a preamble. Write in the same language as the draft.";
 const ADJUST_LABEL: &str = "composer.rewrite.adjust";
@@ -319,9 +322,10 @@ impl Composer {
             Some(RewriteAnswer::Waiting)
         );
         let chips = h_flex()
-            .w_full()
+            .flex_1()
+            .min_w_0()
+            .flex_wrap()
             .gap(px(8.))
-            .items_center()
             .child(self.choice_chip(Choice::Rewrite, busy, cx))
             .child(self.choice_chip(Choice::Proofread, busy, cx))
             .child(
@@ -329,25 +333,24 @@ impl Composer {
                     .relative()
                     .child(self.adjust_chip(busy, cx))
                     .children(self.render_adjust_menu(cx)),
-            )
-            .child(div().flex_1())
-            .child(
-                div()
-                    .id("composer-copilot-close")
-                    .size(px(CHIP_HEIGHT))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(6.))
-                    .cursor_pointer()
-                    .hover(|button| button.bg(theme::popup_hover()))
-                    .popup_trigger_tooltip_text(false, tr("common.close"))
-                    .child(symbol("close", CHIP_ICON, theme::text_soft()))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.close_rewrite();
-                        cx.notify();
-                    })),
             );
+        let close = div()
+            .id(REWRITE_CLOSE_TAG)
+            .debug_selector(|| REWRITE_CLOSE_TAG.into())
+            .flex_none()
+            .size(px(CHIP_HEIGHT))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(6.))
+            .cursor_pointer()
+            .hover(|button| button.bg(theme::popup_hover()))
+            .popup_trigger_tooltip_text(false, tr("common.close"))
+            .child(symbol("close", CHIP_ICON, theme::text_soft()))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.close_rewrite();
+                cx.notify();
+            }));
         let custom = self
             .rewrite
             .custom_open
@@ -377,7 +380,7 @@ impl Composer {
                 .rounded(px(PANEL_RADIUS))
                 .flyout_surface()
                 .occlude()
-                .child(chips)
+                .child(h_flex().w_full().items_start().child(chips).child(close))
                 .children(custom)
                 .children(self.render_rewrite_result(cx))
                 .into_any_element(),
@@ -430,19 +433,15 @@ impl Composer {
     }
 
     fn adjust_chip(&self, busy: bool, cx: &mut Context<Self>) -> Stateful<Div> {
-        Self::chip(
-            "composer-copilot-adjust",
-            "more_horiz",
-            tr(ADJUST_LABEL),
-            busy,
-        )
-        .child(symbol("keyboard_arrow_down", CHIP_ICON, theme::text_soft()))
-        .when(!busy, |chip| {
-            chip.on_click(cx.listener(|this, _, _, cx| {
-                this.rewrite.adjust_menu = !this.rewrite.adjust_menu;
-                cx.notify();
-            }))
-        })
+        Self::chip(ADJUST_CHIP_TAG, "more_horiz", tr(ADJUST_LABEL), busy)
+            .debug_selector(|| ADJUST_CHIP_TAG.into())
+            .child(symbol("keyboard_arrow_down", CHIP_ICON, theme::text_soft()))
+            .when(!busy, |chip| {
+                chip.on_click(cx.listener(|this, _, _, cx| {
+                    this.rewrite.adjust_menu = !this.rewrite.adjust_menu;
+                    cx.notify();
+                }))
+            })
     }
 
     fn render_adjust_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -471,27 +470,22 @@ impl Composer {
                 move |this, _, _, cx| this.request_rewrite(ComposeAction::Adjust(adjustment), cx),
             ))
         });
-        Some(
-            v_flex()
-                .id("composer-copilot-adjust-menu")
-                .absolute()
-                .bottom(relative(1.))
-                .left_0()
-                .mb(px(4.))
-                .w(px(ADJUST_MENU_WIDTH))
-                .p(MENU_LIST_PADDING)
-                .gap(MENU_ITEM_GAP)
-                .rounded(px(10.))
-                .flyout_surface()
-                .occlude()
-                .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                    this.rewrite.adjust_menu = false;
-                    cx.notify();
-                }))
-                .child(custom)
-                .children(adjustments)
-                .into_any_element(),
-        )
+        let menu = v_flex()
+            .id(ADJUST_MENU_TAG)
+            .debug_selector(|| ADJUST_MENU_TAG.into())
+            .w(px(ADJUST_MENU_WIDTH))
+            .p(MENU_LIST_PADDING)
+            .gap(MENU_ITEM_GAP)
+            .rounded(px(10.))
+            .flyout_surface()
+            .occlude()
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                this.rewrite.adjust_menu = false;
+                cx.notify();
+            }))
+            .child(custom)
+            .children(adjustments);
+        Some(above_the_chip(menu))
     }
 
     fn render_rewrite_result(&self, cx: &mut Context<Self>) -> Option<Div> {
@@ -537,11 +531,13 @@ impl Composer {
                 .child(
                     h_flex()
                         .w_full()
+                        .gap(px(12.))
                         .items_center()
                         .justify_between()
                         .child(
                             div()
                                 .id("composer-copilot-replace")
+                                .flex_none()
                                 .h(px(CHIP_HEIGHT))
                                 .px(px(24.))
                                 .flex()
@@ -560,6 +556,7 @@ impl Composer {
                         )
                         .child(
                             div()
+                                .min_w_0()
                                 .text_size(theme::text_caption())
                                 .text_color(theme::text_muted())
                                 .child(tr(DISCLAIMER)),
@@ -567,6 +564,21 @@ impl Composer {
                 ),
         })
     }
+}
+
+/// Starts at the left edge of its chip, or further left where the window ends.
+fn above_the_chip(menu: Stateful<Div>) -> AnyElement {
+    let menu = anchored()
+        .anchor(Anchor::BottomLeft)
+        .offset(point(px(0.), -px(4.)))
+        .snap_to_window_with_margin(px(8.))
+        .child(menu);
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .child(deferred(menu).with_priority(2))
+        .into_any_element()
 }
 
 fn local_writer(cx: &App) -> Option<agents::AgentProfile> {
