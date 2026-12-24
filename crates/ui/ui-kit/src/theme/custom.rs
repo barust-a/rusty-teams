@@ -427,7 +427,7 @@ fn luminance(hex: u32) -> f64 {
     0.2126 * red + 0.7152 * green + 0.0722 * blue
 }
 
-fn contrast(first: u32, second: u32) -> f64 {
+pub(super) fn contrast(first: u32, second: u32) -> f64 {
     let (first, second) = (luminance(first), luminance(second));
     (first.max(second) + 0.05) / (first.min(second) + 0.05)
 }

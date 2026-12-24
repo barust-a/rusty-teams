@@ -8025,11 +8025,6 @@ const STATE_RING_COLORS: &[&str] = &[
 ];
 const OUTLINE_ALLOWLIST: &[(&str, &str, &str)] = &[
     (
-        "views/reaction_pills.rs",
-        "theme::accent().opacity(MINE_RING_ALPHA)",
-        "state signal (own reaction), a tinted ring that keeps the emoji readable on the pill",
-    ),
-    (
         "notify/ring_view.rs",
         "theme::green()",
         "state signal (pulsing ring around the caller while it rings), not a resting outline",

@@ -336,6 +336,24 @@ pub fn reaction_on_own() -> Hsla {
     color(palette().reaction_on_own)
 }
 
+/// How far apart two opaque colors are, from 1 (the same) to 21.
+pub fn contrast(first: Hsla, second: Hsla) -> f64 {
+    let hex = |color: Hsla| u32::from(Rgba::from(color)) >> 8;
+    custom::contrast(hex(first), hex(second))
+}
+
+/// The text color, or white or black where a theme's own text color is hard to read.
+pub fn readable_text(background: Hsla) -> Hsla {
+    let on_background = |color: &Hsla| contrast(*color, background);
+    if on_background(&text()) >= 4.5 {
+        return text();
+    }
+    [white(), black()]
+        .into_iter()
+        .max_by(|a, b| on_background(a).total_cmp(&on_background(b)))
+        .unwrap_or_else(text)
+}
+
 pub fn white() -> Hsla {
     color(WHITE)
 }

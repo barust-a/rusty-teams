@@ -170,6 +170,7 @@ fn message_content(
                     &row.reactions,
                     index,
                     false,
+                    actions.scale,
                     directory,
                     actions.react.clone(),
                     actions.reaction_controls.as_ref(),

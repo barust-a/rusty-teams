@@ -468,6 +468,7 @@ impl RenderEnv {
             compact: self.show_own_sender(cx),
             status_icons: self.app.read(cx).status_icons,
             appear: self.appearing.get(&message.key).copied(),
+            scale: window.scale_factor(),
         }
     }
 

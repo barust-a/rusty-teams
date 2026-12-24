@@ -25,10 +25,9 @@ const TAB_EMOJI_SIZE: f32 = 12.5;
 const ENTRY_EMOJI_SIZE: f32 = 17.;
 const PILL_TEXT_SIZE: f32 = 12.;
 const PILL_GAP: f32 = 3.;
-const MINE_TINT: f32 = 0.35;
-const MINE_RING: f32 = 1.5;
-const MINE_RING_ALPHA: f32 = 0.7;
-const FACE_SIZE: f32 = 18.;
+/// Strong enough to tell your own reaction from the others on your own message too.
+const MINE_TINT: f32 = 0.45;
+const FACE_INSET: f32 = 2.;
 const FACE_RING: f32 = 1.;
 const FACE_OVERLAP: f32 = 6.;
 const POPOVER_WIDTH: f32 = 290.;
@@ -55,13 +54,24 @@ pub struct ReactionControls {
     pub popover: Option<ReactionPopover>,
 }
 
-fn face(position: usize, reactor: &Reactor, ring: Hsla, directory: &Directory) -> Div {
-    let step = FACE_SIZE + 2. * FACE_RING - FACE_OVERLAP;
+/// The room between a face with its ring and the edge of the pill: whole device pixels, so that
+/// it is the same above, below and beside the face at every scale.
+fn face_inset(scale: f32) -> f32 {
+    (FACE_INSET * scale).round() / scale
+}
+
+fn face(
+    position: usize,
+    reactor: &Reactor,
+    diameter: f32,
+    ring: Hsla,
+    directory: &Directory,
+) -> Div {
     div()
         .absolute()
         .top_0()
-        .left(px(position as f32 * step))
-        .size(px(FACE_SIZE + 2. * FACE_RING))
+        .left(px(position as f32 * (diameter - FACE_OVERLAP)))
+        .size(px(diameter))
         .p(px(FACE_RING))
         .rounded_full()
         .bg(ring)
@@ -69,12 +79,11 @@ fn face(position: usize, reactor: &Reactor, ring: Hsla, directory: &Directory) -
             directory,
             reactor.user_id.as_deref(),
             &reactor.display_name(),
-            FACE_SIZE,
+            diameter - 2. * FACE_RING,
         ))
 }
 
-fn faces_width(count: usize) -> f32 {
-    let diameter = FACE_SIZE + 2. * FACE_RING;
+fn faces_width(count: usize, diameter: f32) -> f32 {
     diameter + count.saturating_sub(1) as f32 * (diameter - FACE_OVERLAP)
 }
 
@@ -113,7 +122,7 @@ pub(super) fn quick_reaction(glyph: &str, size: f32, directory: &Directory) -> A
     }
 }
 
-fn pill_content(chip: &ReactionChip, background: Hsla, directory: &Directory) -> Div {
+fn pill_content(chip: &ReactionChip, background: Hsla, scale: f32, directory: &Directory) -> Div {
     let content = h_flex().items_center().child(reaction_emoji(
         &chip.glyph(),
         &chip.label,
@@ -121,22 +130,37 @@ fn pill_content(chip: &ReactionChip, background: Hsla, directory: &Directory) ->
         directory,
     ));
     if shows_faces(chip.reactors.len()) {
+        let diameter = PILL_HEIGHT - 2. * face_inset(scale);
         content.child(
             div()
                 .relative()
                 .flex_none()
                 .ml(px(PILL_GAP - FACE_RING))
-                .w(px(faces_width(chip.reactors.len())))
-                .h(px(FACE_SIZE + 2. * FACE_RING))
-                .children(
-                    chip.reactors
-                        .iter()
-                        .enumerate()
-                        .map(|(position, reactor)| face(position, reactor, background, directory)),
-                ),
+                .w(px(faces_width(chip.reactors.len(), diameter)))
+                .h(px(diameter))
+                .children(chip.reactors.iter().enumerate().map(|(position, reactor)| {
+                    face(position, reactor, diameter, background, directory)
+                })),
         )
     } else {
         content.gap(px(PILL_GAP)).child(chip.count.to_string())
+    }
+}
+
+/// `mine` is your own reaction, `own` your own message.
+fn pill_colors(mine: bool, own: bool) -> (Hsla, Hsla) {
+    let bubble = if own {
+        theme::bubble_own()
+    } else {
+        theme::bubble_other()
+    };
+    match (mine, own) {
+        (true, _) => {
+            let background = bubble.blend(theme::accent().opacity(MINE_TINT));
+            (background, theme::readable_text(background))
+        }
+        (false, true) => (theme::reaction_on_own(), theme::text_soft()),
+        (false, false) => (theme::border_strong(), theme::text_soft()),
     }
 }
 
@@ -144,26 +168,12 @@ fn pill(
     chip: &ReactionChip,
     index: usize,
     own: bool,
+    scale: f32,
     directory: &Directory,
     react: Option<PickHandler>,
     controls: Option<&ReactionControls>,
 ) -> Stateful<Div> {
-    let (background, foreground) = if chip.mine {
-        let surface = if own {
-            theme::bubble_own()
-        } else {
-            theme::bubble_other()
-        };
-        (
-            surface.blend(theme::accent().opacity(MINE_TINT)),
-            theme::text(),
-        )
-    } else if own {
-        (theme::reaction_on_own(), theme::text_soft())
-    } else {
-        (theme::border_strong(), theme::text_soft())
-    };
-    let ring = if chip.mine { MINE_RING } else { 0. };
+    let (background, foreground) = pill_colors(chip.mine, own);
     let glyph = chip.click_glyph.clone();
     let tooltip_text = chip_tooltip(chip);
     let toggle = controls.map(|controls| {
@@ -184,23 +194,19 @@ fn pill(
         ))
         .h(px(PILL_HEIGHT))
         .flex_none()
-        .pl(px(5. - ring))
+        .pl(px(5.))
         .pr(px(if shows_faces(chip.reactors.len()) {
-            2. - ring
+            face_inset(scale)
         } else {
-            8. - ring
+            8.
         }))
         .items_center()
         .rounded(px(PILL_HEIGHT / 2.))
         .bg(background)
-        .when(chip.mine, |pill| {
-            pill.border(px(MINE_RING))
-                .border_color(theme::accent().opacity(MINE_RING_ALPHA))
-        })
         .text_size(px(PILL_TEXT_SIZE))
         .line_height(px(PILL_HEIGHT))
         .text_color(foreground)
-        .child(pill_content(chip, background, directory))
+        .child(pill_content(chip, background, scale, directory))
         .tooltip(move |window, cx| Tooltip::new(tooltip_text.clone()).build(window, cx))
         .when_some(toggle, |pill, (open, close, glyph, is_open)| {
             pill.on_mouse_down(MouseButton::Right, move |_, _, cx| {
@@ -362,6 +368,7 @@ pub fn reaction_pills(
     chips: &[ReactionChip],
     index: usize,
     own: bool,
+    scale: f32,
     directory: &Directory,
     react: Option<PickHandler>,
     controls: Option<&ReactionControls>,
@@ -376,9 +383,54 @@ pub fn reaction_pills(
             div()
                 .relative()
                 .flex_none()
-                .child(pill(chip, index, own, directory, react.clone(), controls))
+                .child(pill(
+                    chip,
+                    index,
+                    own,
+                    scale,
+                    directory,
+                    react.clone(),
+                    controls,
+                ))
                 .when_some(open_here, |wrapper, (controls, state)| {
                     wrapper.child(popover(chips, state.tab.as_deref(), directory, controls))
                 })
         }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{PILL_HEIGHT, face_inset, pill_colors};
+    use crate::theme;
+
+    #[test]
+    fn your_own_reaction_stands_out_without_a_ring() {
+        for (scheme, palette) in theme::palettes() {
+            theme::set_thread_scheme(Some(scheme.id));
+            theme::set_thread_shade(Some(palette.shade));
+            for own_message in [false, true] {
+                let case = format!("{} {:?} {own_message}", scheme.id, palette.shade);
+                let (mine, number) = pill_colors(true, own_message);
+                let (theirs, _) = pill_colors(false, own_message);
+                assert!(
+                    theme::contrast(mine, theirs) > 1.12,
+                    "{case}: the other pills"
+                );
+                assert!(theme::contrast(mine, number) > 4.5, "{case}: the number");
+            }
+        }
+        theme::set_thread_scheme(None);
+        theme::set_thread_shade(None);
+    }
+
+    #[test]
+    fn a_face_and_its_room_fall_on_whole_device_pixels() {
+        for scale in [1., 1.25, 1.5, 1.75, 2., 2.5, 3.] {
+            let inset = face_inset(scale) * scale;
+            let diameter = PILL_HEIGHT * scale - 2. * inset;
+            for length in [inset, diameter] {
+                assert!((length - length.round()).abs() < 1e-3, "{scale}: {length}");
+            }
+        }
+    }
 }

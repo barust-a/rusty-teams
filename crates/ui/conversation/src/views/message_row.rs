@@ -158,6 +158,8 @@ pub struct RowActions {
     pub compact: bool,
     pub status_icons: StatusIcons,
     pub appear: Option<AppearKind>,
+    /// Device pixels per pixel.
+    pub scale: f32,
 }
 
 /// The message a right press landed on. Where right-click acts on the release (see `on_right_click`),
@@ -544,6 +546,7 @@ fn bubble(
             &row.reactions,
             index,
             own,
+            extras.scale,
             directory,
             extras.react.clone(),
             extras.controls.as_ref(),
@@ -611,6 +614,7 @@ fn bubble(
 
 #[derive(Default)]
 struct BubbleExtras {
+    scale: f32,
     hover: Option<HoverChange>,
     menu: Option<MessageMenu>,
     scheduled_menu: Option<ScheduledMenu>,
@@ -1122,8 +1126,10 @@ pub fn render_message_row(
         compact,
         status_icons,
         appear: appear_kind,
+        scale,
     } = actions;
     let extras = BubbleExtras {
+        scale,
         hover: hovered,
         menu,
         scheduled_menu,
