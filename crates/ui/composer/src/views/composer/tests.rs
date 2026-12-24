@@ -3328,6 +3328,41 @@ two https://c.d"
     }
 
     #[gpui_kit::test]
+    fn everyone_stays_picked_when_the_answer_adds_only_details(cx: &mut TestAppContext) {
+        let rows = |job_title: Option<&str>| {
+            vec![
+                teams_core::MentionCandidate::Person(teams_core::PersonCandidate {
+                    user_id: "ryan".into(),
+                    display_name: "Ryan Example".into(),
+                    mail: None,
+                    job_title: job_title.map(str::to_owned),
+                    source: teams_core::PersonSource::NotInChat,
+                }),
+                teams_core::MentionCandidate::Everyone {
+                    chat_id: GROUP.into(),
+                },
+            ]
+        };
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        picker_after(&mut typist, GROUP, "@ry");
+        let answer = |typist: &mut Typist, rows| {
+            typist.act(|_, cx| {
+                composer.update(cx, |composer, cx| {
+                    composer.apply_candidates("ry", rows, false, cx)
+                })
+            });
+        };
+        answer(&mut typist, rows(None));
+        typist.press("down");
+        answer(&mut typist, rows(Some("Designer")));
+        typist.press("enter");
+        let mentions = typist.outgoing().mentions;
+        assert_eq!(mentions.len(), 1);
+        assert!(typist.value().contains("Everyone"), "{}", typist.value());
+    }
+
+    #[gpui_kit::test]
     fn a_first_and_a_final_answer_keep_the_row_picked_by_key(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
         let composer = typist.composer.clone();

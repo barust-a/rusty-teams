@@ -168,13 +168,17 @@ fn kept_highlight(
     let Some(previous) = highlighted.and_then(|row| before.get(row)) else {
         return preselected_row(after, query);
     };
-    if is_everyone(previous) && after.iter().any(|row| !before.contains(row)) {
+    let listed_before = |row| before.iter().any(|old| same_candidate(old, row));
+    if is_everyone(previous) && !after.iter().all(listed_before) {
         return None;
     }
-    after.iter().position(|candidate| {
-        std::mem::discriminant(candidate) == std::mem::discriminant(previous)
-            && candidate_key(candidate) == candidate_key(previous)
-    })
+    after.iter().position(|row| same_candidate(row, previous))
+}
+
+/// Whether two rows stand for the same person, app or place, whatever else changed about it.
+fn same_candidate(left: &MentionCandidate, right: &MentionCandidate) -> bool {
+    std::mem::discriminant(left) == std::mem::discriminant(right)
+        && candidate_key(left) == candidate_key(right)
 }
 
 fn candidate_key(candidate: &MentionCandidate) -> &str {
