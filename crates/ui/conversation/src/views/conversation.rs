@@ -48,6 +48,8 @@ mod copilot_tests;
 mod header;
 mod header_fit;
 #[cfg(any(test, feature = "test-support"))]
+pub use header::BACK_TO_CHANNEL_TAG;
+#[cfg(any(test, feature = "test-support"))]
 pub use header_fit::TITLE_MIN_WIDTH as HEADER_TITLE_MIN_WIDTH;
 mod jump;
 mod notes_space;
@@ -380,6 +382,8 @@ pub struct ConversationView {
     typing_measure: Rc<TypingMeasure>,
     typing_pulse: Entity<TypingPulse>,
     header_width: Rc<Cell<f32>>,
+    /// How wide the buttons of each conversation's header were drawn.
+    header_buttons_width: RefCell<HashMap<String, Rc<Cell<f32>>>>,
     header_fit: header_fit::HeaderFit,
     /// The header offers "Back to meeting" instead of Join.
     header_in_meeting: Cell<bool>,
@@ -1105,6 +1109,7 @@ impl ConversationView {
             typing_measure,
             typing_pulse,
             header_width: Rc::default(),
+            header_buttons_width: RefCell::default(),
             header_fit: header_fit::HeaderFit::default(),
             header_in_meeting: Cell::default(),
             header_has_copilot: Cell::default(),

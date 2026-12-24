@@ -42,13 +42,9 @@ impl HeaderFit {
             let content = self.content_end.get() - self.header_left.get() + HEADER_PADDING;
             let tabs = self.tabs.get() + self.folded_tabs.get();
             let tab_slack = (self.tabs_slot.get() - tabs).max(0.);
-            let extras = match self.title_extras.get() {
-                width if width > 0. => width + TITLE_EXTRAS_GAP,
-                _ => 0.,
-            };
             self.needed.borrow_mut().insert(
                 chat_id.to_owned(),
-                content - self.title.get() - tab_slack + extras,
+                content - self.title.get() - tab_slack + self.title_extras_room(),
             );
         }
         let title_room = header_title_width(title).min(TITLE_MIN_WIDTH);
@@ -56,6 +52,14 @@ impl HeaderFit {
             .borrow()
             .get(chat_id)
             .map(|without_title| without_title + title_room)
+    }
+
+    /// The room of the badge and the rename button beside the title.
+    pub(super) fn title_extras_room(&self) -> f32 {
+        match self.title_extras.get() {
+            width if width > 0. => width + TITLE_EXTRAS_GAP,
+            _ => 0.,
+        }
     }
 
     /// Marks the coming measurements as belonging to `chat_id`. True when that is a change, so
@@ -72,11 +76,14 @@ impl HeaderFit {
 
     /// Forgets the parts this frame does not draw. Their recorders do not run, so a value from
     /// another chat or an earlier layout would otherwise stay.
-    pub(super) fn drawing(&self, inline_tabs: bool, title_extras: bool) {
+    pub(super) fn drawing(&self, inline_tabs: bool) {
         if !inline_tabs {
             self.tabs_slot.set(0.);
             self.tabs.set(0.);
         }
+    }
+
+    pub(super) fn drawing_title_extras(&self, title_extras: bool) {
         if !title_extras {
             self.title_extras.set(0.);
         }
@@ -212,7 +219,7 @@ mod tests {
         let fit = HeaderFit::default();
         drawn(&fit, "wide", 200., 400., 150., 900.);
         drawn(&fit, "group", 0., 400., 150., 700.);
-        fit.drawing(false, false);
+        fit.drawing(false);
         let content = 700. - 100. + HEADER_PADDING;
         assert_eq!(
             fit.needed_width("group", LONG_TITLE),
@@ -230,7 +237,7 @@ mod tests {
             fit.needed_width("group", "Ann"),
             Some(content + 28. + TITLE_EXTRAS_GAP + super::header_title_width("Ann"))
         );
-        fit.drawing(true, false);
+        fit.drawing_title_extras(false);
         assert_eq!(
             fit.needed_width("group", "Ann"),
             Some(content + super::header_title_width("Ann"))

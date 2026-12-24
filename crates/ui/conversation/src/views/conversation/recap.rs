@@ -449,7 +449,7 @@ impl ConversationView {
         if !self.in_chat() {
             return None;
         }
-        let with_recap = !self.occurrences().is_empty() && self.is_meeting_chat(cx);
+        let with_recap = self.has_recap_tab(cx);
         let available = if self.tabs_below_title(window, cx) {
             self.header_width(window, cx) - 2. * super::HEADER_PADDING
         } else {
@@ -469,6 +469,10 @@ impl ConversationView {
             self.header_fit.record_tabs(),
             &self.tab_bar_actions(cx),
         ))
+    }
+
+    pub(super) fn has_recap_tab(&self, cx: &App) -> bool {
+        !self.occurrences().is_empty() && self.is_meeting_chat(cx)
     }
 
     pub(super) fn render_recap(&self, cx: &mut Context<Self>) -> AnyElement {

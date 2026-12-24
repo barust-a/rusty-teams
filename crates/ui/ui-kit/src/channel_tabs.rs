@@ -17,13 +17,15 @@ const TAB_GAP: f32 = 4.;
 const TAB_PADDING: f32 = 10.;
 const TAB_TEXT_SIZE: f32 = 14.;
 const INDICATOR_HEIGHT: f32 = 3.;
-const CHAR_WIDTH: f32 = 7.5;
+const CHAR_WIDTH: f32 = 8.;
 const ARROW_WIDTH: f32 = 14.;
 const OVERFLOW_WIDTH: f32 = 44.;
 /// What added tabs need at least: the "+N" button they fold into.
 pub const FOLDED_TABS_WIDTH: f32 = TAB_GAP + OVERFLOW_WIDTH;
 const EXTERNAL_ARROW: &str = "\u{2197}";
-const TITLE_CHAR_WIDTH: f32 = 8.;
+const TITLE_CHAR_WIDTH: f32 = 9.;
+pub const TITLE_TEXT_SIZE: f32 = 15.;
+const BACK_ARROW_WIDTH: f32 = 30.;
 pub const HEADER_TITLE_MAX_WIDTH: f32 = 240.;
 
 pub const CHAT_SHARED_TAB_TAG: &str = "shell/islands/main/chat-shared-tab";
@@ -62,14 +64,63 @@ pub fn fallback_tab_link(tab: &ChannelTabRecord, channel_id: &str) -> String {
     channel_tab_link(channel_id, &tab.tab_id, &tab.name)
 }
 
+/// Roughly the width of a text, a little more for most. Chinese, Japanese and Korean characters
+/// are as wide as the text is high.
+fn text_width(text: &str, char_width: f32, text_size: f32) -> f32 {
+    text.chars()
+        .map(|char| match char {
+            '\u{1100}'..='\u{11ff}' | '\u{2e80}'.. => text_size,
+            _ => char_width,
+        })
+        .sum()
+}
+
 fn label_width(label: &str, external: bool) -> f32 {
-    label.chars().count() as f32 * CHAR_WIDTH
+    text_width(label, CHAR_WIDTH, TAB_TEXT_SIZE)
         + 2. * TAB_PADDING
         + if external { ARROW_WIDTH } else { 0. }
 }
 
+/// "Back to channel" with its arrow, as the header of a conversation draws it.
+pub fn back_label_width(label: &str) -> f32 {
+    text_width(label, TITLE_CHAR_WIDTH, TITLE_TEXT_SIZE) + BACK_ARROW_WIDTH
+}
+
 pub fn header_title_width(title: &str) -> f32 {
-    (title.chars().count() as f32 * TITLE_CHAR_WIDTH).min(HEADER_TITLE_MAX_WIDTH)
+    text_width(title, TITLE_CHAR_WIDTH, TITLE_TEXT_SIZE).min(HEADER_TITLE_MAX_WIDTH)
+}
+
+/// The tabs of a channel that always show.
+pub fn channel_labels(posts_label: &str) -> Vec<String> {
+    vec![posts_label.to_owned(), tr("conversation.tab.shared")]
+}
+
+/// The tabs of a chat that always show, Recap only in some.
+pub fn chat_labels(with_recap: bool) -> Vec<String> {
+    let mut labels = vec![tr("conversation.tab.chat"), tr("conversation.tab.shared")];
+    if with_recap {
+        labels.push(tr("conversation.tab.recap"));
+    }
+    labels
+}
+
+/// The room of the tabs with all added ones behind the "+N" button.
+pub fn folded_tabs_width(built_in: &[String], tabs: &[ChannelTabRecord]) -> f32 {
+    let built_in = built_in
+        .iter()
+        .map(|label| label_width(label, false) + TAB_GAP)
+        .sum::<f32>()
+        - TAB_GAP;
+    match tabs {
+        [] => built_in,
+        _ => built_in + FOLDED_TABS_WIDTH,
+    }
+}
+
+fn added_tabs_width(tabs: &[ChannelTabRecord]) -> f32 {
+    tabs.iter()
+        .map(|tab| TAB_GAP + label_width(&tab.name, true))
+        .sum()
 }
 
 /// `built_in` are the labels of the tabs that always show.
@@ -78,27 +129,24 @@ pub fn visible_tab_count(
     tabs: &[ChannelTabRecord],
     available_width: f32,
 ) -> usize {
-    let fixed = built_in
-        .iter()
-        .map(|label| label_width(label, false) + TAB_GAP)
-        .sum::<f32>()
-        - TAB_GAP;
-    let widths: Vec<f32> = tabs
-        .iter()
-        .map(|tab| TAB_GAP + label_width(&tab.name, true))
-        .collect();
-    if fixed + widths.iter().sum::<f32>() <= available_width {
+    if folded_tabs_width(built_in, &[]) + added_tabs_width(tabs) <= available_width {
         return tabs.len();
     }
-    let room = available_width - fixed - TAB_GAP - OVERFLOW_WIDTH;
-    let mut used = 0.;
-    widths
-        .iter()
-        .take_while(|width| {
-            used += **width;
-            used <= room
-        })
+    let room = available_width - folded_tabs_width(built_in, tabs);
+    (0..tabs.len())
+        .take_while(|index| added_tabs_width(&tabs[..=*index]) <= room)
         .count()
+}
+
+/// The room of a channel's tabs as `render_tab_bar` draws them.
+pub fn shown_tabs_width(
+    built_in: &[String],
+    tabs: &[ChannelTabRecord],
+    available_width: f32,
+) -> f32 {
+    let visible = visible_tab_count(built_in, tabs, available_width);
+    let (shown, hidden) = tabs.split_at(visible);
+    folded_tabs_width(built_in, hidden) + added_tabs_width(shown)
 }
 
 pub fn tab_label(
@@ -212,8 +260,7 @@ pub fn render_tab_bar(
     available_width: f32,
     actions: &TabBarActions,
 ) -> AnyElement {
-    let built_in = [posts_label.to_owned(), tr("conversation.tab.shared")];
-    let visible = visible_tab_count(&built_in, tabs, available_width);
+    let visible = visible_tab_count(&channel_labels(posts_label), tabs, available_width);
     let select = actions.select.clone();
     let posts = tab_label(
         "channel-tab-posts".into(),
@@ -250,11 +297,7 @@ pub fn render_chat_bar(
     actions: &TabBarActions,
 ) -> AnyElement {
     let select = actions.select.clone();
-    let mut built_in = vec![tr("conversation.tab.chat"), tr("conversation.tab.shared")];
-    if with_recap {
-        built_in.push(tr("conversation.tab.recap"));
-    }
-    let visible = visible_tab_count(&built_in, tabs, available_width);
+    let visible = visible_tab_count(&chat_labels(with_recap), tabs, available_width);
     let chat = tab_label(
         "chat-tab-chat".into(),
         &tr("conversation.tab.chat"),
@@ -362,7 +405,8 @@ mod tests {
 
     #[test]
     fn long_header_titles_are_capped() {
-        assert_eq!(header_title_width("General"), 56.);
+        assert_eq!(header_title_width("General"), 63.);
+        assert_eq!(header_title_width("一般"), 30.);
         assert_eq!(header_title_width(&"x".repeat(80)), HEADER_TITLE_MAX_WIDTH);
     }
 

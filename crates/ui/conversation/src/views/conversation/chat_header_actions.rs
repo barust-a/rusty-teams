@@ -138,6 +138,12 @@ impl ConversationView {
         self.foldable_chat_id().is_none() && width > 0. && width < CALL_LABELS_MIN_WIDTH
     }
 
+    /// Too narrow for the picture and wide gaps: they would leave no room for the title.
+    pub(super) fn header_is_narrow(&self) -> bool {
+        let width = self.header_width.get();
+        width > 0. && width < HEADER_COMPACT_WIDTH
+    }
+
     pub(super) fn header_overflows(&self) -> bool {
         let width = self.header_width.get();
         let Some(chat_id) = self.foldable_chat_id() else {
@@ -148,7 +154,7 @@ impl ConversationView {
             .as_ref()
             .map_or("", |current| current.title.as_str());
         width > 0.
-            && (width < HEADER_COMPACT_WIDTH
+            && (self.header_is_narrow()
                 || self
                     .header_fit
                     .needed_width(&self.header_layout_id(chat_id), title)
