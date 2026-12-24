@@ -18,6 +18,7 @@ const EMAIL_SETTINGS: &str = "emailSettings";
 const CHAT_SETTINGS: &str = "chatSettings";
 const SELECTED_PRESET_FIELD: &str = "selectedPreset";
 const MEETING_CHAT_FIELD: &str = "meetingChatNotification";
+const CALL_BUTTON_FIELD: &str = "mruChatHeaderCallOption";
 const SHOW_PREVIEW_FIELD: &str = "ShowPreviewInToasts";
 const CHAT_MESSAGES_FIELD: &str = "Chat";
 const PERSONAL_MENTIONS_FIELD: &str = "MentionInChat_Person_v2";
@@ -107,6 +108,31 @@ impl UpArrowBehavior {
         UpArrowBehavior::ALL
             .into_iter()
             .find(|behavior| behavior.property_value() == value)
+    }
+}
+
+/// The call that the main call button of a 1:1 chat starts: the last pick from its menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CallButtonOption {
+    #[default]
+    Audio,
+    Video,
+}
+
+impl CallButtonOption {
+    pub const ALL: [CallButtonOption; 2] = [CallButtonOption::Audio, CallButtonOption::Video];
+
+    pub fn property_value(self) -> &'static str {
+        match self {
+            CallButtonOption::Audio => "VOICE_CALL",
+            CallButtonOption::Video => "VIDEO_CALL",
+        }
+    }
+
+    fn from_property(value: &str) -> Option<Self> {
+        CallButtonOption::ALL
+            .into_iter()
+            .find(|option| option.property_value() == value)
     }
 }
 
@@ -236,6 +262,7 @@ pub struct ChatAccountSettings {
     pub message_density: MessageDensity,
     pub enter_key: EnterKeyBehavior,
     pub up_arrow: UpArrowBehavior,
+    pub call_button: CallButtonOption,
     pub notifications: NotificationAccountSettings,
 }
 
@@ -246,6 +273,7 @@ impl Default for ChatAccountSettings {
             message_density: MessageDensity::default(),
             enter_key: EnterKeyBehavior::default(),
             up_arrow: UpArrowBehavior::default(),
+            call_button: CallButtonOption::default(),
             notifications: NotificationAccountSettings::default(),
         }
     }
@@ -257,6 +285,7 @@ pub enum ChatSettingChange {
     MessageDensity(MessageDensity),
     EnterKey(EnterKeyBehavior),
     UpArrow(UpArrowBehavior),
+    CallButton(CallButtonOption),
     Preset(NotificationPreset),
     ChatMessages(ActivityAlert),
     PersonalMentions(ActivityAlert),
@@ -315,6 +344,9 @@ impl ChatSettingsDocument {
             up_arrow: text_at(&personal, &[MESSAGING_SETTINGS, UP_ARROW_FIELD])
                 .and_then(UpArrowBehavior::from_property)
                 .unwrap_or(defaults.up_arrow),
+            call_button: text_at(&personal, &[CHAT_SETTINGS, CALL_BUTTON_FIELD])
+                .and_then(CallButtonOption::from_property)
+                .unwrap_or(defaults.call_button),
             notifications: notification_settings(&personal),
         }
     }
@@ -469,6 +501,12 @@ fn apply_personal(personal: &mut Map<String, Value>, change: ChatSettingChange) 
             UP_ARROW_FIELD,
             json!(behavior.property_value()),
         ),
+        ChatSettingChange::CallButton(option) => set_field(
+            personal,
+            CHAT_SETTINGS,
+            CALL_BUTTON_FIELD,
+            json!(option.property_value()),
+        ),
         ChatSettingChange::Preset(preset) => {
             personal.insert(
                 SELECTED_PRESET_FIELD.to_owned(),
@@ -573,6 +611,7 @@ mod tests {
         assert_eq!(settings.message_density, MessageDensity::Comfy);
         assert_eq!(settings.enter_key, EnterKeyBehavior::Send);
         assert_eq!(settings.up_arrow, UpArrowBehavior::EditLastMessage);
+        assert_eq!(settings.call_button, CallButtonOption::Audio);
         assert_eq!(
             settings.notifications.preset,
             NotificationPreset::Customised
@@ -590,7 +629,7 @@ mod tests {
             "selectedPreset": 2,
             "toastSettings": {"Chat": false, "MentionInChat_Person_v2": false, "LikeInChat_v2": true, "ShowPreviewInToasts": "Off", "Mention_Team": false, "Mention_Channel": true},
             "activityGenerationSettings": {"MentionInChat_Person_v2": true, "LikeInChat_v2": false, "MentionInChat_Everyone": false, "Mention_Team": true, "Mention_Channel": true},
-            "chatSettings": {"meetingChatNotification": "MeetingsUserIsInvitedTo"},
+            "chatSettings": {"meetingChatNotification": "MeetingsUserIsInvitedTo", "mruChatHeaderCallOption": "VIDEO_CALL"},
         });
         let document = ChatSettingsDocument::from_properties(&json!({
             "readReceiptsEnabled": "false",
@@ -604,6 +643,7 @@ mod tests {
         assert_eq!(settings.message_density, MessageDensity::Compact);
         assert_eq!(settings.enter_key, EnterKeyBehavior::NewLine);
         assert_eq!(settings.up_arrow, UpArrowBehavior::StayInCompose);
+        assert_eq!(settings.call_button, CallButtonOption::Video);
         let notifications = settings.notifications;
         assert_eq!(notifications.preset, NotificationPreset::MentionsAndReplies);
         assert_eq!(notifications.chat_messages, ActivityAlert::Off);
@@ -739,6 +779,48 @@ mod tests {
         assert!(!notifications.show_preview);
         assert_eq!(notifications.meeting_chats, MeetingChatNotifications::Mute);
         assert_eq!(restored, document);
+    }
+
+    #[test]
+    fn an_unknown_call_button_value_reads_as_an_audio_call() {
+        for value in [json!("SCREEN_CALL"), json!(""), json!(1), Value::Null] {
+            let personal = json!({"chatSettings": {"mruChatHeaderCallOption": value}});
+            let document = ChatSettingsDocument::from_properties(&json!({
+                "userPersonalSettings": personal.to_string()
+            }));
+            assert_eq!(
+                document.settings().call_button,
+                CallButtonOption::Audio,
+                "{personal}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_call_button_choice_keeps_the_other_chat_settings() {
+        let mut document = ChatSettingsDocument::from_properties(&json!({
+            "userPersonalSettings": "{\"chatSettings\":{\"meetingChatNotification\":\"MeetingsManuallyUnmuted\",\"future\":1},\"selectedPreset\":2}"
+        }));
+        for (option, value) in [
+            (CallButtonOption::Video, "VIDEO_CALL"),
+            (CallButtonOption::Audio, "VOICE_CALL"),
+        ] {
+            let (name, written) = document.apply(ChatSettingChange::CallButton(option));
+            assert_eq!(name, "userPersonalSettings");
+            assert_eq!(
+                parsed(written.as_str().unwrap()),
+                json!({
+                    "chatSettings": {
+                        "meetingChatNotification": "MeetingsManuallyUnmuted",
+                        "future": 1,
+                        "mruChatHeaderCallOption": value,
+                    },
+                    "selectedPreset": 2,
+                })
+            );
+            let restored = ChatSettingsDocument::from_text(&document.to_text());
+            assert_eq!(restored.settings().call_button, option);
+        }
     }
 
     #[tokio::test]

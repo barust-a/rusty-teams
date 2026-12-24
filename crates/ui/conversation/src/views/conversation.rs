@@ -1335,6 +1335,8 @@ impl ConversationView {
             AppEvent::Downloads => cx.notify(),
             AppEvent::Translation => self.refresh_rows(cx),
             AppEvent::ChatSettings => {
+                // The header shows the call button of the settings.
+                cx.notify();
                 self.rebuild_for_feed_shape(cx);
                 let density = self.app.read(cx).account_chat_settings().message_density;
                 if density != self.last_message_density {

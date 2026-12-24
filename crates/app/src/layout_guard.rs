@@ -5822,6 +5822,97 @@ pub(crate) mod frames {
         assert_eq!(notice.as_deref(), Some(TRIED_TO_CALL));
     }
 
+    fn call_button_label(visual: &mut VisualTestContext) -> String {
+        use crate::views::call_controls::HEADER_CALL_TAG;
+        collect(visual, Some(HEADER_CALL_TAG));
+        visual.update(|window, _| {
+            let button = window.find(HEADER_CALL_TAG);
+            button.label().expect("the call button's name").to_owned()
+        })
+    }
+
+    fn pick_in_call_menu(visual: &mut VisualTestContext, label: &str) {
+        use crate::views::call_controls::HEADER_CALL_OPTIONS_TAG;
+        collect(visual, Some(HEADER_CALL_OPTIONS_TAG));
+        let arrow = visual.debug_bounds(HEADER_CALL_OPTIONS_TAG).unwrap();
+        visual.simulate_click(arrow.center(), Default::default());
+        collect(visual, Some(MENU));
+        let rows = menu_rows(visual);
+        visual.update(|window, cx| {
+            let mut menu = window.within(MENU);
+            let row = rows
+                .iter()
+                .find(|row| menu.find(row.index).label() == Some(label))
+                .expect("the call menu has this item");
+            menu.click(row.index, cx);
+        });
+        visual.run_until_parked();
+    }
+
+    /// The main window and a popped-out chat show the same choice, whatever the header's width.
+    #[gpui_kit::test]
+    fn the_call_button_takes_over_the_last_pick_in_every_header(cx: &mut TestAppContext) {
+        use crate::views::call_controls::HEADER_CALL_TAG;
+        const ONE_ON_ONE: &str = "demo-chat-mara";
+        const GROUP: &str = "demo-chat-release";
+        let _english = english_ui();
+        let (handle, app) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.update(|_, cx| {
+            let target = crate::views::app_hooks::PopOutTarget {
+                conversation_id: ONE_ON_ONE.to_owned(),
+                thread_root: None,
+            };
+            crate::views::chat_pop_out::pop_out(&app, &target, cx);
+        });
+        collect(&mut visual, None);
+        let pop_out = visual
+            .update(|window, cx| {
+                let main = window.window_handle();
+                cx.windows().into_iter().find(|handle| *handle != main)
+            })
+            .expect("pop-out window");
+        let mut popped = VisualTestContext::from_window(pop_out, &visual);
+        let select = |visual: &mut VisualTestContext, chat: &str| {
+            visual.update(|_, cx| {
+                app.update(cx, |state, cx| {
+                    // A pick is saved while no call starts, so no call window covers the header.
+                    state.call_elsewhere = true;
+                    state.select(Selection::Chat(chat.to_owned()), cx)
+                })
+            });
+        };
+        select(&mut visual, ONE_ON_ONE);
+        assert_eq!(call_button_label(&mut visual), "Audio call");
+        assert_eq!(call_button_label(&mut popped), "Audio call");
+        for width in [1280., 760.] {
+            visual.simulate_resize(size(px(width), px(800.)));
+            for picked in ["Video call", "Audio call", "Video call"] {
+                select(&mut visual, ONE_ON_ONE);
+                pick_in_call_menu(&mut visual, picked);
+                assert_eq!(call_button_label(&mut visual), picked, "at {width}");
+                assert_eq!(call_button_label(&mut popped), picked, "at {width}");
+                select(&mut visual, GROUP);
+                assert_eq!(call_button_label(&mut visual), "Meet now", "at {width}");
+            }
+        }
+        let (call, _control) = call_channel();
+        popped.update(|_, cx| {
+            app.update(cx, |state, _| {
+                state.call_elsewhere = false;
+                state.next_demo_call = Some(call);
+            })
+        });
+        let button = popped.debug_bounds(HEADER_CALL_TAG).expect("call button");
+        popped.simulate_click(button.center(), Default::default());
+        popped.update(|_, cx| {
+            let state = app.read(cx);
+            let call = state.call.as_ref().expect("a click starts the call");
+            assert_eq!(call.conversation_id.as_deref(), Some(ONE_ON_ONE));
+            assert!(state.live_camera_starting(), "it is a video call");
+        });
+    }
+
     #[gpui_kit::test]
     fn a_running_group_call_puts_join_in_place_of_meet_now(cx: &mut TestAppContext) {
         use crate::views::call_controls::{HEADER_CALL_TAG, HEADER_JOIN_CALL_TAG};

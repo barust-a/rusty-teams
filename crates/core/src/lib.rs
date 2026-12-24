@@ -132,7 +132,7 @@ pub use chat_settings_sync::{store_chat_settings, stored_chat_settings};
 pub use chatsvc::compose_copilot::{Adjustment as ComposeAdjustment, ComposeAction};
 pub use chatsvc::substrate_search;
 pub use chatsvc::{
-    ActivityAlert, ChatAccountSettings, ChatNotificationMode, ChatSettingChange,
+    ActivityAlert, CallButtonOption, ChatAccountSettings, ChatNotificationMode, ChatSettingChange,
     ChatSettingsDocument, DesktopNotifications, EnterKeyBehavior, MeetingChatNotifications,
     MessageDensity, NotificationAccountSettings, NotificationPreset, UpArrowBehavior,
 };

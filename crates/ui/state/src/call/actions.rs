@@ -11,6 +11,8 @@ use calling::{
     RingSignal, ShareKind, ShareSource, VideoKey,
 };
 use gpui_kit::*;
+use store::ChatRecord;
+use teams_core::CallButtonOption;
 
 use super::background::{
     BACKGROUND_META_KEY, BackgroundPick, SHOWN_IMAGES, SelectionAfterRefresh, is_image_file,
@@ -33,7 +35,8 @@ use super::report::{
 };
 use super::ring::{MissedCall, RingOutcome};
 use super::target::{
-    CallPlan, has_group_room, is_echo_chat, is_organizer, organized_by, plan_for_chat,
+    CallPlan, can_call_with_video, has_group_room, is_echo_chat, is_organizer, organized_by,
+    plan_for_chat,
 };
 use crate::app_state::{AppEvent, AppState, CaptionLine, Selection, chat_title, selection_for};
 use crate::notice::NoticeAction;
@@ -351,6 +354,30 @@ impl AppState {
         self.start_chat_call_with(conversation_id, true, cx);
     }
 
+    /// What the main call button of this chat starts.
+    pub fn call_button_option(&self, chat: &ChatRecord) -> CallButtonOption {
+        if can_call_with_video(chat) {
+            self.account_chat_settings().call_button
+        } else {
+            CallButtonOption::Audio
+        }
+    }
+
+    /// Starts the call picked from the call button's menu. As in Teams, the button of every
+    /// 1:1 chat takes the pick over.
+    pub fn start_picked_call(
+        &mut self,
+        conversation_id: &str,
+        option: CallButtonOption,
+        cx: &mut Context<Self>,
+    ) {
+        let chat = self.chat_record(conversation_id);
+        if chat.is_some_and(|chat| can_call_with_video(&chat)) {
+            self.remember_call_button(option, cx);
+        }
+        self.start_chat_call_with(conversation_id, option == CallButtonOption::Video, cx);
+    }
+
     fn start_chat_call_with(
         &mut self,
         conversation_id: &str,
@@ -526,7 +553,7 @@ impl AppState {
         }
         if self.mode.demo {
             // Let GPUI tests drive Hold acknowledgements on the test thread.
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             if let Some(handle) = self.next_demo_call.take() {
                 return Some(handle);
             }
@@ -2428,6 +2455,7 @@ mod tests {
     };
     use gpui_kit::{AppContext as _, Entity, TestAppContext};
     use store::{ChatRecord, MemberRecord, Store};
+    use teams_core::{CallButtonOption, ChatSettingChange};
     use tempfile::TempDir;
 
     use super::{
@@ -4560,6 +4588,102 @@ mod tests {
                 })
             });
             assert_eq!(camera_commands(&mut control), expected, "saved={saved}");
+        }
+    }
+
+    const ONE_ON_ONE: &str = "19:dm@unq.gbl.spaces";
+
+    fn button_option(state: &AppState, chat_id: &str) -> CallButtonOption {
+        state.call_button_option(&state.chat_record(chat_id).unwrap())
+    }
+
+    #[gpui_kit::test]
+    fn the_call_button_takes_over_the_last_pick_from_its_menu(cx: &mut TestAppContext) {
+        let app = app_with_group(cx, "19:group@thread.v2");
+        app.read_with(cx, |state, _| {
+            assert_eq!(button_option(state, ONE_ON_ONE), CallButtonOption::Audio);
+        });
+        for (picked, camera) in [
+            (CallButtonOption::Video, vec![true]),
+            (CallButtonOption::Audio, Vec::new()),
+            (CallButtonOption::Video, vec![true]),
+        ] {
+            let (handle, mut control) = call_channel();
+            app.update(cx, |state, cx| {
+                state.call = None;
+                state.next_demo_call = Some(handle);
+                state.start_picked_call(ONE_ON_ONE, picked, cx);
+                assert!(state.call.is_some(), "{picked:?}");
+                assert_eq!(button_option(state, ONE_ON_ONE), picked);
+                let mut restarted = AppState::new(state.store.clone(), state.mode);
+                restarted.sidebar.chats = state.sidebar.chats.clone();
+                assert_eq!(button_option(&restarted, ONE_ON_ONE), picked);
+            });
+            assert_eq!(camera_commands(&mut control), camera, "{picked:?}");
+        }
+    }
+
+    #[gpui_kit::test]
+    fn picks_in_group_and_echo_chats_leave_the_call_button_alone(cx: &mut TestAppContext) {
+        const GROUP: &str = "19:group@thread.v2";
+        const ECHO: &str = "19:echo@unq.gbl.spaces";
+        let app = app_with_group(cx, GROUP);
+        app.update(cx, |state, cx| {
+            state.sidebar.chats.push(ChatRecord {
+                id: ECHO.into(),
+                kind: "oneOnOne".into(),
+                members: vec![MemberRecord {
+                    user_id: Some(calling::signaling::ECHO_BOT_MRI.into()),
+                    display_name: "Echo".into(),
+                }],
+                ..Default::default()
+            });
+            for (saved, picked) in [
+                (CallButtonOption::Audio, CallButtonOption::Video),
+                (CallButtonOption::Video, CallButtonOption::Audio),
+            ] {
+                state.save_chat_setting(ChatSettingChange::CallButton(saved), cx);
+                for chat_id in [GROUP, ECHO] {
+                    state.call = None;
+                    state.next_demo_call = Some(call_channel().0);
+                    state.start_picked_call(chat_id, picked, cx);
+                    assert!(state.call.is_some(), "{chat_id}");
+                    assert_eq!(button_option(state, ONE_ON_ONE), saved, "{chat_id}");
+                    assert_eq!(button_option(state, chat_id), CallButtonOption::Audio);
+                }
+            }
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_pick_during_another_call_is_kept_for_the_next_one(cx: &mut TestAppContext) {
+        let group = "19:group@thread.v2";
+        let app = app_with_group(cx, group);
+        app.update(cx, |state, cx| {
+            state.next_demo_call = Some(call_channel().0);
+            state.start_chat_call(group, cx);
+            let running = state.call.as_ref().unwrap().id;
+            state.start_picked_call(ONE_ON_ONE, CallButtonOption::Video, cx);
+            assert_eq!(state.call.as_ref().unwrap().id, running);
+            assert_eq!(button_option(state, ONE_ON_ONE), CallButtonOption::Video);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_pick_without_an_account_to_save_it_stays_on_this_device(cx: &mut TestAppContext) {
+        let app = app_with_chats(cx);
+        for (read_only, picked, shown) in [
+            (true, CallButtonOption::Video, CallButtonOption::Audio),
+            (false, CallButtonOption::Video, CallButtonOption::Video),
+            (true, CallButtonOption::Audio, CallButtonOption::Video),
+            (false, CallButtonOption::Audio, CallButtonOption::Audio),
+        ] {
+            app.update(cx, |state, cx| {
+                state.mode.read_only = read_only;
+                state.start_picked_call(ONE_ON_ONE, picked, cx);
+                assert!(state.call.is_none());
+                assert_eq!(button_option(state, ONE_ON_ONE), shown, "{read_only}");
+            });
         }
     }
 

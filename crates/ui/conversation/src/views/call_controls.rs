@@ -7,6 +7,8 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use store::ChatRecord;
+use teams_core::CallButtonOption;
 
 use super::avatar::person_avatar;
 use super::shortcuts::{StartAudioCall, StartVideoCall};
@@ -74,8 +76,8 @@ pub fn header_call_controls(
             || plan_for_chat(chat, state.directory.me.as_ref()).is_some()
     });
     if let Some(chat) = chat.filter(|_| callable) {
-        let meet_now = chat.kind == GROUP_KIND && !is_echo_chat(chat);
-        controls.push(call_split_button(app, &chat.id, meet_now, compact));
+        let main_call = MainCall::of_chat(state, chat);
+        controls.push(call_split_button(app, &chat.id, main_call, compact));
     }
     controls
 }
@@ -244,14 +246,55 @@ fn channel_meet_now_button(app: &Entity<AppState>, channel_id: &str, compact: bo
         .into_any_element()
 }
 
-fn start_call(app: &Entity<AppState>, chat_id: &str, with_video: bool, cx: &mut App) {
-    app.update(cx, |state, cx| {
-        if with_video {
-            state.start_chat_video_call(chat_id, cx);
-        } else {
-            state.start_chat_call(chat_id, cx);
+/// What a click on the main part of the call button starts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MainCall {
+    MeetNow,
+    Audio,
+    Video,
+}
+
+impl MainCall {
+    fn of_chat(state: &AppState, chat: &ChatRecord) -> Self {
+        if chat.kind == GROUP_KIND && !is_echo_chat(chat) {
+            return MainCall::MeetNow;
         }
-    });
+        match state.call_button_option(chat) {
+            CallButtonOption::Audio => MainCall::Audio,
+            CallButtonOption::Video => MainCall::Video,
+        }
+    }
+
+    fn icon(self) -> IconName {
+        match self {
+            MainCall::MeetNow | MainCall::Video => IconName::Video,
+            MainCall::Audio => IconName::Phone,
+        }
+    }
+
+    fn label_key(self) -> &'static str {
+        match self {
+            MainCall::MeetNow => "calls.chrome.meet_now",
+            MainCall::Audio => "calls.chrome.audio_call",
+            MainCall::Video => "calls.chrome.video_call",
+        }
+    }
+
+    fn start(self, app: &Entity<AppState>, chat_id: &str, cx: &mut App) {
+        app.update(cx, |state, cx| match self {
+            MainCall::MeetNow | MainCall::Video => state.start_chat_video_call(chat_id, cx),
+            MainCall::Audio => state.start_chat_call(chat_id, cx),
+        });
+    }
+}
+
+fn start_picked_call(
+    app: &Entity<AppState>,
+    chat_id: &str,
+    option: CallButtonOption,
+    cx: &mut App,
+) {
+    app.update(cx, |state, cx| state.start_picked_call(chat_id, option, cx));
 }
 
 /// `chat_id` is the chat this header shows. A popped-out chat's header calls its own chat,
@@ -259,18 +302,15 @@ fn start_call(app: &Entity<AppState>, chat_id: &str, with_video: bool, cx: &mut 
 fn call_split_button(
     app: &Entity<AppState>,
     chat_id: &str,
-    meet_now: bool,
+    main_call: MainCall,
     compact: bool,
 ) -> AnyElement {
     let primary_app = app.clone();
     let menu_app = app.clone();
     let primary_chat = chat_id.to_owned();
     let menu_chat = chat_id.to_owned();
+    let meet_now = main_call == MainCall::MeetNow;
     let labelled = meet_now && !compact;
-    let (icon_name, tooltip_key) = match meet_now {
-        true => (IconName::Video, "calls.chrome.meet_now"),
-        false => (IconName::Phone, "calls.chrome.audio_call"),
-    };
     h_flex()
         .flex_none()
         .items_center()
@@ -285,13 +325,14 @@ fn call_split_button(
                         button.p_0().w(px(BUTTON_SIZE))
                     }
                 })
-                .tooltip(tr(tooltip_key))
+                .tooltip(tr(main_call.label_key()))
+                .accessibility_label(tr(main_call.label_key()))
                 .debug_selector(|| HEADER_CALL_TAG.into())
                 .child(
                     h_flex()
                         .gap(px(6.))
                         .items_center()
-                        .child(icon(icon_name, GLYPH_SIZE, theme::text_soft()))
+                        .child(icon(main_call.icon(), GLYPH_SIZE, theme::text_soft()))
                         .when(labelled, |row| {
                             row.child(
                                 div()
@@ -302,7 +343,7 @@ fn call_split_button(
                             )
                         }),
                 )
-                .on_click(move |_, _, cx| start_call(&primary_app, &primary_chat, meet_now, cx)),
+                .on_click(move |_, _, cx| main_call.start(&primary_app, &primary_chat, cx)),
         )
         .child(
             Button::new(HEADER_CALL_OPTIONS_TAG)
@@ -311,6 +352,7 @@ fn call_split_button(
                 .w(px(CHEVRON_WIDTH))
                 .h(px(BUTTON_SIZE))
                 .tooltip(tr("calls.chrome.call_options"))
+                .accessibility_label(tr("calls.chrome.call_options"))
                 .debug_selector(|| HEADER_CALL_OPTIONS_TAG.into())
                 .child(icon(
                     IconName::ChevronDown,
@@ -325,7 +367,9 @@ fn call_split_button(
                     let audio_item = PopupMenuItem::new(tr("calls.chrome.audio_call"))
                         .icon(menu_icon(IconName::Phone))
                         .action(Box::new(StartAudioCall))
-                        .on_click(move |_, _, cx| start_call(&audio, &audio_chat, false, cx));
+                        .on_click(move |_, _, cx| {
+                            start_picked_call(&audio, &audio_chat, CallButtonOption::Audio, cx)
+                        });
                     if meet_now {
                         popup.item(audio_item)
                     } else {
@@ -335,7 +379,12 @@ fn call_split_button(
                                     .icon(menu_icon(IconName::Video))
                                     .action(Box::new(StartVideoCall))
                                     .on_click(move |_, _, cx| {
-                                        start_call(&video, &video_chat, true, cx)
+                                        start_picked_call(
+                                            &video,
+                                            &video_chat,
+                                            CallButtonOption::Video,
+                                            cx,
+                                        )
                                     }),
                             )
                             .item(audio_item)

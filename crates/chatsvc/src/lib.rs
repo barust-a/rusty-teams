@@ -91,7 +91,7 @@ pub use channel_visibility::{ChannelKind, ChannelMembership, ChannelTarget, Chan
 pub use chat_listing::{ChatListing, ConversationPage, MessagePage, aggregator_chat};
 pub use chat_notifications::{ChatNotificationMode, ChatNotificationWrite, DesktopNotifications};
 pub use chat_settings::{
-    ActivityAlert, ChatAccountSettings, ChatSettingChange, ChatSettingsClient,
+    ActivityAlert, CallButtonOption, ChatAccountSettings, ChatSettingChange, ChatSettingsClient,
     ChatSettingsDocument, EnterKeyBehavior, MeetingChatNotifications, MessageDensity,
     NotificationAccountSettings, NotificationPreset, UpArrowBehavior,
 };

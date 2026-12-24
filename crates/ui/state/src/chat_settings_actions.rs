@@ -1,8 +1,8 @@
 use gpui_kit::Context;
 use store::Store;
 use teams_core::{
-    ChatAccountSettings, ChatNotificationMode, ChatSettingChange, ChatSettingsDocument,
-    DesktopNotifications, ReceiptState,
+    CallButtonOption, ChatAccountSettings, ChatNotificationMode, ChatSettingChange,
+    ChatSettingsDocument, DesktopNotifications, ReceiptState,
 };
 
 use crate::app_state::{AppEvent, AppState};
@@ -166,6 +166,29 @@ impl AppState {
         );
     }
 
+    /// A pick from the call button's menu. The call starts anyway, so a failed save is only logged
+    /// and this device keeps the pick until the next start.
+    pub(crate) fn remember_call_button(
+        &mut self,
+        option: CallButtonOption,
+        cx: &mut Context<Self>,
+    ) {
+        if self.mode.read_only || self.account_chat_settings().call_button == option {
+            return;
+        }
+        let change = ChatSettingChange::CallButton(option);
+        let mut updated = self.chat_settings.clone();
+        updated.apply(change);
+        self.apply_chat_settings(updated, cx);
+        if let Some(engine) = self.engine.clone() {
+            runtime::spawn(async move {
+                if let Err(error) = engine.save_chat_setting(change).await {
+                    log::warn!("call button pick not saved: {error}");
+                }
+            });
+        }
+    }
+
     fn apply_chat_settings(&mut self, document: ChatSettingsDocument, cx: &mut Context<Self>) {
         if self.chat_settings == document {
             return;
@@ -288,6 +311,32 @@ mod tests {
         settings.read_receipts = false;
         assert_eq!(shown_receipt(&settings, Receipt::Read), Receipt::Hidden);
         assert_eq!(shown_receipt(&settings, Receipt::Sent), Receipt::Hidden);
+    }
+
+    #[gpui_kit::test]
+    fn the_call_button_follows_a_pick_on_another_device(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::AppContext as _;
+        use std::sync::Arc;
+
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let app = cx.new(|_| AppState::new(store.clone(), Default::default()));
+        let before = ChatSettingsDocument::default();
+        let mut picked = before.clone();
+        picked.apply(ChatSettingChange::CallButton(CallButtonOption::Video));
+        let mut changes = cx.events::<AppEvent, _>(&app);
+        for (document, expected) in [
+            (picked, CallButtonOption::Video),
+            (before, CallButtonOption::Audio),
+        ] {
+            app.update(cx, |state, cx| {
+                state.apply_chat_settings(document, cx);
+                assert_eq!(state.account_chat_settings().call_button, expected);
+            });
+            assert!(matches!(changes.try_recv(), Ok(AppEvent::ChatSettings)));
+            let stored = teams_core::stored_chat_settings(&store).settings();
+            assert_eq!(stored.call_button, expected);
+        }
     }
 
     #[test]

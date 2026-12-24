@@ -398,8 +398,8 @@ pub struct AppState {
     pub link_waiting_for_calls: Option<(String, std::time::Instant)>,
     /// Teardown task for a withdrawn/replaced personal launcher so the next launch waits for it.
     personal_call_stop: Option<tokio::task::JoinHandle<()>>,
-    #[cfg(test)]
-    pub(crate) next_demo_call: Option<calling::CallHandle>,
+    #[cfg(any(test, feature = "test-support"))]
+    pub next_demo_call: Option<calling::CallHandle>,
     #[cfg(test)]
     pub(crate) next_meeting_lookup: Option<crate::call::join::MeetingLookup>,
     pub(crate) call_presence: Option<crate::call::actions::CallPresenceHandle>,
@@ -721,7 +721,7 @@ impl AppState {
             call_launcher: None,
             link_waiting_for_calls: None,
             personal_call_stop: None,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             next_demo_call: None,
             #[cfg(test)]
             next_meeting_lookup: None,

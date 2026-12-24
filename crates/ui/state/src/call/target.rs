@@ -76,6 +76,11 @@ pub fn is_echo_chat(chat: &ChatRecord) -> bool {
                 .any(|user_id| user_id == echo_id || user_id == bare_id))
 }
 
+/// Echo only takes a test call without video, and a group's Meet now opens its room.
+pub fn can_call_with_video(chat: &ChatRecord) -> bool {
+    is_one_on_one(chat) && !is_echo_chat(chat)
+}
+
 pub fn is_organizer(meeting: &LiveMeeting, me: Option<&Person>) -> bool {
     me.is_some_and(|me| organized_by(meeting, &me.user_id))
 }
@@ -157,6 +162,7 @@ mod tests {
         let unknown_ids = chat("group", "Guests", &[(None, "Guest")]);
         assert!(plan_for_chat(&unknown_ids, Some(&me())).is_none());
         assert!(!has_group_room(&meeting) && !has_group_room(&alone));
+        assert!(!can_call_with_video(&meeting) && !can_call_with_video(&unknown_ids));
         assert!(has_group_room(&unknown_ids));
     }
 
@@ -182,12 +188,14 @@ mod tests {
         assert!(!is_echo_chat(&echo));
         echo.id = "19:me-id_cf28171e-fcfd-47e4-a1d6-79460b0b3ca0@unq.gbl.spaces".into();
         assert!(is_echo_chat(&echo));
+        assert!(!can_call_with_video(&echo));
         let other = chat(
             "oneOnOne",
             "",
             &[(Some("me-id"), "Me"), (Some("bea-id"), "Bea")],
         );
         assert!(!is_echo_chat(&other));
+        assert!(can_call_with_video(&other));
     }
 
     #[test]
