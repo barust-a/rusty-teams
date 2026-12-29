@@ -23,34 +23,41 @@ const LAST_LINE_LIMIT: usize = 120;
 /// Only the Windows accessibility adapter passes on whether an element is expanded.
 const EXPANDED_IS_REPORTED: bool = cfg!(target_os = "windows");
 
-/// Whether the rows below a row are shown.
-#[derive(Clone, Copy, PartialEq)]
-pub(super) enum Fold {
-    Open,
-    Closed,
-    /// A filter or the open channel shows them, so the row can't close.
-    HeldOpen,
+/// Whether the rows below a row are shown, and whether the row can change that.
+#[derive(Clone, Copy)]
+pub(super) struct Fold {
+    open: bool,
+    fixed: bool,
 }
 
 impl Fold {
-    pub fn new(open: bool, held_open: bool) -> Self {
-        match (open, held_open) {
-            (_, true) => Self::HeldOpen,
-            (true, false) => Self::Open,
-            (false, false) => Self::Closed,
+    pub fn new(open: bool) -> Self {
+        Self { open, fixed: false }
+    }
+
+    /// `held_open`: a filter or the open channel shows the rows, so the row can't close.
+    pub fn held_open(open: bool, held_open: bool) -> Self {
+        Self {
+            open: open || held_open,
+            fixed: held_open,
         }
+    }
+
+    pub fn fixed(self, fixed: bool) -> Self {
+        Self { fixed, ..self }
     }
 
     pub fn is_open(self) -> bool {
-        self != Self::Closed
+        self.open
     }
 
     fn change(self) -> Option<AccessibleAction> {
-        match self {
-            Self::Open => Some(AccessibleAction::Collapse),
-            Self::Closed => Some(AccessibleAction::Expand),
-            Self::HeldOpen => None,
-        }
+        let change = if self.open {
+            AccessibleAction::Collapse
+        } else {
+            AccessibleAction::Expand
+        };
+        (!self.fixed).then_some(change)
     }
 }
 
@@ -78,19 +85,25 @@ pub(super) trait SpokenRow: StatefulInteractiveElement + Sized {
         fold: Fold,
         act: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
-        let act = Rc::new(act);
-        let toggled = act.clone();
+        let open = Rc::new(Cell::new(fold.is_open()));
+        let is_open = open.clone();
+        let toggle = Rc::new(
+            move |event: &ClickEvent, window: &mut Window, cx: &mut App| {
+                open.set(!open.get());
+                act(event, window, cx);
+            },
+        );
+        let press = toggle.clone();
         let row = self
             .aria_expanded(fold.is_open())
-            .on_press(move |event, window, cx| act(event, window, cx));
+            .on_press(move |event, window, cx| press(event, window, cx));
         let Some(change) = fold.change() else {
             return row;
         };
-        // A second request before the next frame asks for the same state again.
-        let changed = Cell::new(false);
         row.on_a11y_action(change, move |_, window, cx| {
-            if !changed.replace(true) {
-                toggled(&ClickEvent::default(), window, cx)
+            // Several requests can arrive before the next frame, and only some change the row.
+            if is_open.get() == fold.is_open() {
+                toggle(&ClickEvent::default(), window, cx)
             }
         })
     }

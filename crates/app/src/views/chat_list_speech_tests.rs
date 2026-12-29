@@ -2,9 +2,10 @@
 
 use gpui_kit::{AccessibleAction, Entity, TestAppContext, VisualTestContext, px, size};
 use serde_json::Value;
-use teams_core::ChatSection;
+use teams_core::{ChatSection, FolderChange};
 
 use crate::app_state::{AppEvent, AppState, Selection};
+use crate::data::PENDING_FOLDER_PREFIX;
 use crate::i18n::locale_test_lock;
 use crate::layout_guard::frames::{collect, mount};
 
@@ -151,20 +152,26 @@ fn a_press_of_the_screen_reader_opens_a_chat_and_folds_a_section(cx: &mut TestAp
 }
 
 #[gpui_kit::test]
-fn a_second_request_before_the_next_frame_does_not_undo_the_first(cx: &mut TestAppContext) {
+fn requests_before_the_next_frame_end_in_the_state_the_last_one_asks_for(cx: &mut TestAppContext) {
+    use AccessibleAction::{Click, Collapse, Expand};
     let _english = locale_test_lock();
     let (mut visual, app) = combined_list(cx);
-    for (action, folded) in [
-        (AccessibleAction::Collapse, true),
-        (AccessibleAction::Expand, false),
+    for (actions, folded) in [
+        (&[Collapse, Collapse][..], true),
+        (&[Expand, Expand], false),
+        (&[Collapse, Click, Collapse], true),
+        (&[Expand, Click, Expand], false),
+        (&[Click, Collapse], true),
+        (&[Click, Expand], false),
     ] {
         visual.update(|window, cx| {
-            window.request_a11y_action_for_test("Customers", action, cx);
-            window.request_a11y_action_for_test("Customers", action, cx);
+            for action in actions {
+                window.request_a11y_action_for_test("Customers", *action, cx);
+            }
         });
         collect(&mut visual, None);
         app.read_with(&visual, |state, _| {
-            assert_eq!(state.collapsed.contains(CUSTOMERS), folded, "{action:?}")
+            assert_eq!(state.collapsed.contains(CUSTOMERS), folded, "{actions:?}")
         });
     }
 }
@@ -191,6 +198,25 @@ fn a_row_that_is_held_open_does_not_offer_to_close(cx: &mut TestAppContext) {
         state.select(Selection::Channel(HIDDEN_TEAM_CHANNEL.into()), cx)
     });
     assert!(!closes(&mut visual, HIDDEN_TEAMS));
+}
+
+#[gpui_kit::test]
+fn a_section_that_teams_is_still_creating_does_not_offer_to_close(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let (mut visual, app) = combined_list(cx);
+    change(&mut visual, &app, |state, cx| {
+        let new = FolderChange::Create {
+            name: "Suppliers".into(),
+            emoji: None,
+        };
+        let id = format!("{PENDING_FOLDER_PREFIX}1");
+        state.directory.apply_folder_change(&new, &id);
+        cx.emit(AppEvent::Sidebar);
+        cx.notify();
+    });
+    let section = node(&mut visual, "TreeItem", "Suppliers");
+    assert_eq!(section["expanded"], true);
+    assert!(!offers(&section, "Collapse"), "{section}");
 }
 
 #[gpui_kit::test]
