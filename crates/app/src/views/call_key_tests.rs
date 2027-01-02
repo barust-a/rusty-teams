@@ -11,8 +11,8 @@ use calling::{CallCommand, CallUpdate, RosterEntry};
 use gpui_kit::base::GlobalState;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::{
-    AccessibleAction, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton, TestAppContext,
-    VisualTestContext, point, px,
+    AccessibleAction, Bounds, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton, Pixels,
+    Quad, TestAppContext, VisualTestContext, point, px,
 };
 
 use super::call_speech_tests::{CallWindow, open_side_panels, organized_meeting};
@@ -466,6 +466,87 @@ fn the_people_of_a_call_scroll_with_the_keyboard(cx: &mut TestAppContext) {
     let mut window = CallWindow::open(cx, with_people(gallery_call(), 40), 1700.);
     window.change(|call| call.people_open = true);
     assert_stops_in_view(&mut window, "shell/islands/main/call-people", 25);
+}
+
+/// Is a box painted at the place of a control: its ring, or its background?
+fn is_seen(window: &mut CallWindow, control: Bounds<Pixels>) -> bool {
+    collect(&mut window.visual, None);
+    window.visual.update(|window, _| {
+        let scale = window.scale_factor();
+        let is_at_control = |quad: &Quad| {
+            let place = quad.bounds.map(|side| px(side.as_f32() / scale));
+            let larger = control.dilate(px(5.));
+            place.contains(&control.center())
+                && larger.contains(&place.origin)
+                && larger.contains(&place.bottom_right())
+        };
+        let has_ring =
+            |quad: &Quad| quad.border_color.a > 0. && quad.border_widths.left.as_f32() > 0.;
+        let quads = window.painted_quads();
+        let mut boxes = quads.iter().filter(|quad| is_at_control(quad));
+        boxes.any(|quad| has_ring(quad) || !quad.background.is_transparent())
+    })
+}
+
+fn place_of_keyboard(window: &mut CallWindow) -> Bounds<Pixels> {
+    let place = window.visual.update(|window, _| window.focused_bounds());
+    place.expect("a control with the keyboard")
+}
+
+/// The mouse shows the "..." of a person and of a tile, and so does the keyboard.
+fn assert_menu_buttons_are_seen(window: &mut CallWindow, buttons: &[&str]) {
+    let mut seen = BTreeSet::new();
+    for _ in 0..90 {
+        window.visual.simulate_keystrokes("tab");
+        let name = focused_name(&mut window.visual);
+        if name.starts_with("More, ") {
+            let place = place_of_keyboard(window);
+            assert!(is_seen(window, place), "{name}");
+            seen.insert(name);
+        }
+    }
+    let was_seen = |button: &&str| seen.contains(*button);
+    assert!(buttons.iter().all(was_seen), "{seen:?}");
+}
+
+/// A window in the background has no focus events.
+fn bring_to_front(window: &mut CallWindow) {
+    (window.visual).update(|window, _| window.activate_window());
+    collect(&mut window.visual, None);
+}
+
+#[gpui_kit::test]
+fn the_menu_button_of_a_tile_shows_while_its_menu_is_open(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let mut window = CallWindow::open(cx, gallery_call(), 1700.);
+    bring_to_front(&mut window);
+    tab_to_name(&mut window.visual, "More, Guest 0");
+    let button = place_of_keyboard(&mut window);
+    press_key(&mut window.visual, "enter");
+    node(&mut window.visual, "MenuItem", "Pin for me");
+    assert!(is_seen(&mut window, button));
+    press_key(&mut window.visual, "escape");
+    assert_eq!(focused_name(&mut window.visual), "More, Guest 0");
+    assert!(is_seen(&mut window, button));
+    window.visual.simulate_keystrokes("tab");
+    assert!(!is_seen(&mut window, button));
+}
+
+#[gpui_kit::test]
+fn the_menu_buttons_of_the_people_show_for_the_keyboard(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let mut window = CallWindow::open(cx, with_people(sharing_call(), 20), 1700.);
+    window.change(|call| call.people_open = true);
+    bring_to_front(&mut window);
+    assert_menu_buttons_are_seen(&mut window, &["More, Person 11", "More, Person 19"]);
+}
+
+#[gpui_kit::test]
+fn the_menu_buttons_of_the_tiles_show_for_the_keyboard(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let mut window = CallWindow::open(cx, gallery_call(), 1700.);
+    bring_to_front(&mut window);
+    assert_menu_buttons_are_seen(&mut window, &["More, Guest 0", "More, Guest 7"]);
 }
 
 /// The button that resets the zoom goes with the press.
