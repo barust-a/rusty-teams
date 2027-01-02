@@ -1394,7 +1394,6 @@ impl ConversationView {
         let recent = cx.new(|cx| emoji::Recent::load(&app.read(cx).store));
         let picker = cx.new(|cx| ReactionPicker::new(app.clone(), recent.clone(), window, cx));
         let draft = cx.new(|cx| NewChatDraft::new(app.clone(), window, cx));
-        let pin_focus = cx.focus_handle();
         let mut subscriptions = vec![
             cx.subscribe_in(&app, window, Self::on_app_event),
             cx.subscribe_in(&composer, window, Self::on_composer_event),
@@ -1416,7 +1415,6 @@ impl ConversationView {
             cx.subscribe_in(&recap_search, window, Self::on_recap_search_event),
             cx.observe_window_activation(window, Self::on_window_activation),
             cx.on_focus_lost(window, Self::follow_lost_keyboard),
-            cx.on_focus_out(&pin_focus, window, Self::follow_lost_pin),
             cx.observe_global_in::<ActiveLocale>(window, Self::on_language_changed),
             cx.on_app_quit(|this, cx| {
                 if !this.covered || this.composer.read(cx).has_unsaved_draft() {
@@ -1560,7 +1558,7 @@ impl ConversationView {
             fetched_jump: None,
             loading_post: None,
             pin_index: 0,
-            pin_focus,
+            pin_focus: cx.focus_handle(),
             channel_details_open: false,
             copilot: copilot::CopilotPane::default(),
             pinned_posts_expanded: false,
@@ -3030,6 +3028,9 @@ impl Render for ConversationView {
         let pin_banner = self
             .render_pin_banner(cx)
             .filter(|_| !drafting && !self.shared_active() && !self.recap_active());
+        if pin_banner.is_none() {
+            self.follow_lost_pin(window, cx);
+        }
         let timeline_top_inset = pin_banner_inset(pin_banner.is_some());
         let comfy = self.app.read(cx).account_chat_settings().message_density
             != teams_core::MessageDensity::Compact;
