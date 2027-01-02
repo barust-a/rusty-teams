@@ -2199,6 +2199,7 @@ shortcuts:
   label:
     create_a_new_event: "Create a new event"
     save_send_meeting_request: "Save/send meeting request"
+    join_an_event: "Join an event"
     go_to_next_time_period: "Go to next time period"
     go_to_previous_time_period: "Go to previous time period"
     go_to_the_next_month: "Go to the next month"
@@ -4671,6 +4672,7 @@ cross_post:
   limit: "You can select a maximum of %{count} channels."
   update: "Update"
   not_scheduled: "Scheduling messages is not available for cross-posted messages."
+  files_not_shared: "The files of your post could not be shared with the other teams. People there may not be able to open them."
   posted: "Posted to multiple channels."
   posted_in: "Posted in"
   failed_in: "Failed to post in"

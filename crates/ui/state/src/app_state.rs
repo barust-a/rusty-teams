@@ -3578,7 +3578,7 @@ impl AppState {
             for channel_id in channel_ids {
                 let _ = self.store.mark_channel_read(channel_id);
             }
-            self.reload_sidebar(cx);
+            self.show_changed_teams(cx);
             return;
         }
         self.send_work_read_marks(channel_ids, cx);
@@ -3609,7 +3609,7 @@ impl AppState {
         };
         let Some(engine) = engine_or_demo else {
             let _ = self.store.mark_all_channels_read();
-            self.reload_sidebar(cx);
+            self.show_changed_teams(cx);
             return;
         };
         self.marking_channels_read = true;
@@ -3619,7 +3619,7 @@ impl AppState {
             |state, _| state.marking_channels_read = false,
             |state, cx| {
                 state.marking_channels_read = false;
-                state.reload_sidebar(cx);
+                state.show_changed_teams(cx);
             },
             cx,
         );
@@ -3979,6 +3979,22 @@ impl AppState {
         cx.notify();
     }
 
+    /// Shows a change that an action here made to a team or channel in the store. The chats did
+    /// not change, so they are not read again.
+    pub(crate) fn show_changed_teams(&mut self, cx: &mut Context<Self>) {
+        self.sidebar_load.local_change();
+        let Ok(teams) = self.store.sidebar_teams() else {
+            self.reload_sidebar_after_sync(cx);
+            return;
+        };
+        self.sidebar.teams = teams;
+        self.refresh_all_teams();
+        name_general_channels(&mut self.sidebar);
+        self.clear_badges_of_read_marks_on_their_way();
+        cx.emit(AppEvent::Sidebar);
+        cx.notify();
+    }
+
     pub(crate) fn adopt_loaded_sidebar(
         &mut self,
         loaded: crate::sidebar_load::LoadedSidebar,
@@ -4208,6 +4224,13 @@ impl AppState {
                 replies,
             }) => self.keep_suggested_replies(&conversation_id, replies, cx),
             BackendEvent::Core(CoreEvent::DraftsChanged) => self.sync_drafts_soon(true, cx),
+            BackendEvent::Core(CoreEvent::PostFilesNotShared) => {
+                self.raise_notice(
+                    app_base::ui_locale::tr("cross_post.files_not_shared"),
+                    None,
+                    cx,
+                );
+            }
             BackendEvent::Core(CoreEvent::PinsChanged { conversation_id }) => {
                 self.refresh_pins(&conversation_id, cx);
             }
@@ -5204,6 +5227,19 @@ mod tests {
             &Default::default(),
             dropped.1.await
         ));
+    }
+
+    #[gpui_kit::test]
+    fn files_that_the_other_teams_cannot_open_are_told(cx: &mut TestAppContext) {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let app = cx.new(|_| AppState::new(store, Mode::default()));
+        app.update(cx, |state, cx| {
+            state.apply(BackendEvent::Core(CoreEvent::PostFilesNotShared), cx);
+            assert_eq!(
+                state.notice.as_ref().map(|notice| notice.text.as_str()),
+                Some(app_base::ui_locale::tr("cross_post.files_not_shared").as_str())
+            );
+        });
     }
 
     /// Rows saved by a lookup that could not find pictures must not hide them for good.

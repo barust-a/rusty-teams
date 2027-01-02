@@ -2199,6 +2199,7 @@ shortcuts:
   label:
     create_a_new_event: "Vytvoriť novú udalosť"
     save_send_meeting_request: "Uložiť alebo odoslať žiadosť o schôdzu"
+    join_an_event: "Pripojiť sa k udalosti"
     go_to_next_time_period: "Prejsť na ďalšie obdobie"
     go_to_previous_time_period: "Prejsť na predchádzajúce obdobie"
     go_to_the_next_month: "Prejsť na ďalší mesiac"
@@ -4671,6 +4672,7 @@ cross_post:
   limit: "Môžete vybrať maximálne tento počet kanálov: %{count}."
   update: "Aktualizovať"
   not_scheduled: "Plánovanie správ nie je k dispozícii pre krížovo publikované správy."
+  files_not_shared: "Súbory vášho príspevku sa nepodarilo zdieľať s ostatnými tímami. Ich členovia ich možno nebudú môcť otvoriť."
   posted: "Uverejnené vo viacerých kanáloch."
   posted_in: "Uverejnené v"
   failed_in: "Nepodarilo sa publikovať v"

@@ -2199,6 +2199,7 @@ shortcuts:
   label:
     create_a_new_event: "Crea un nuovo evento"
     save_send_meeting_request: "Salva/invia convocazione riunione"
+    join_an_event: "Partecipa a un evento"
     go_to_next_time_period: "Vai al periodo successivo"
     go_to_previous_time_period: "Vai al periodo precedente"
     go_to_the_next_month: "Vai al mese successivo"
@@ -4671,6 +4672,7 @@ cross_post:
   limit: "Puoi selezionare un massimo di %{count} canali."
   update: "Aggiorna"
   not_scheduled: "La pianificazione non è disponibile per i messaggi pubblicati in più canali."
+  files_not_shared: "Impossibile condividere i file del post con gli altri team. I loro membri potrebbero non riuscire ad aprirli."
   posted: "Pubblicato su più canali."
   posted_in: "Pubblicato in"
   failed_in: "Impossibile pubblicare in"

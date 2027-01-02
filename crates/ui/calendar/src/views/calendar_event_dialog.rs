@@ -26,6 +26,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use teams_core::{CalendarBodyPart, ImageRef};
 
+use super::shortcuts::{EVENT_DIALOG_CONTEXT, JoinEvent};
 use crate::app_state::{AppEvent, AppState};
 use crate::call::week_grid::{all_day_dates, is_effective_all_day};
 use crate::events::answerable_series;
@@ -1997,6 +1998,8 @@ impl Render for EventPeek {
                     .text_color(theme::text())
                     .occlude()
                     .overflow_hidden()
+                    .key_context(EVENT_DIALOG_CONTEXT)
+                    .on_action(cx.listener(|this, _: &JoinEvent, _, cx| this.join(cx)))
                     .track_focus(&self.focus_handle)
                     .capture_key_down(cx.listener(Self::on_key_down)),
             )

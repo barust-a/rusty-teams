@@ -514,7 +514,7 @@ impl SharePanel {
                     window.paint_quad(ring);
                 }
                 if comes_into_view {
-                    scroll.scroll_to(ring, window, cx);
+                    scroll.scroll_to(ring, Axis::Vertical, window, cx);
                 }
             },
         )

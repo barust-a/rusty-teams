@@ -2199,6 +2199,7 @@ shortcuts:
   label:
     create_a_new_event: "إنشاء حدث جديد"
     save_send_meeting_request: "حفظ/إرسال طلب اجتماع"
+    join_an_event: "الانضمام إلى حدث"
     go_to_next_time_period: "الانتقال إلى الفترة الزمنية التالية"
     go_to_previous_time_period: "الانتقال إلى الفترة الزمنية السابقة"
     go_to_the_next_month: "الانتقال إلى الشهر التالي"
@@ -4671,6 +4672,7 @@ cross_post:
   limit: "يمكنك تحديد %{count} قناة كحد أقصى."
   update: "تحديث"
   not_scheduled: "لا تتوفر جدولة الرسائل للرسائل المنشورة في عدة قنوات."
+  files_not_shared: "تعذّرت مشاركة ملفات منشورك مع الفرق الأخرى. قد لا يتمكن الأعضاء هناك من فتحها."
   posted: "النشر على قنوات متعددة."
   posted_in: "تم النشر في"
   failed_in: "فشل النشر في"

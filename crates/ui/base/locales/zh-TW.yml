@@ -2199,6 +2199,7 @@ shortcuts:
   label:
     create_a_new_event: "建立新活動"
     save_send_meeting_request: "儲存/傳送會議邀請"
+    join_an_event: "加入活動"
     go_to_next_time_period: "前往下一個時間段"
     go_to_previous_time_period: "前往上一個時間段"
     go_to_the_next_month: "前往下個月"
@@ -4671,6 +4672,7 @@ cross_post:
   limit: "您最多可以選取 %{count} 個頻道。"
   update: "更新"
   not_scheduled: "交叉張貼的訊息無法排程。"
+  files_not_shared: "無法與其他團隊共用您貼文中的檔案。那些團隊的成員可能無法開啟這些檔案。"
   posted: "已張貼到多個頻道。"
   posted_in: "張貼於"
   failed_in: "無法張貼於"
