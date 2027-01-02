@@ -469,9 +469,9 @@ fn the_people_of_a_call_scroll_with_the_keyboard(cx: &mut TestAppContext) {
 }
 
 /// Is a box painted at the place of a control: its ring, or its background?
-fn is_seen(window: &mut CallWindow, control: Bounds<Pixels>) -> bool {
-    collect(&mut window.visual, None);
-    window.visual.update(|window, _| {
+pub(super) fn is_seen(visual: &mut VisualTestContext, control: Bounds<Pixels>) -> bool {
+    collect(visual, None);
+    visual.update(|window, _| {
         let scale = window.scale_factor();
         let is_at_control = |quad: &Quad| {
             let place = quad.bounds.map(|side| px(side.as_f32() / scale));
@@ -488,8 +488,8 @@ fn is_seen(window: &mut CallWindow, control: Bounds<Pixels>) -> bool {
     })
 }
 
-fn place_of_keyboard(window: &mut CallWindow) -> Bounds<Pixels> {
-    let place = window.visual.update(|window, _| window.focused_bounds());
+pub(super) fn place_of_keyboard(visual: &mut VisualTestContext) -> Bounds<Pixels> {
+    let place = visual.update(|window, _| window.focused_bounds());
     place.expect("a control with the keyboard")
 }
 
@@ -500,8 +500,8 @@ fn assert_menu_buttons_are_seen(window: &mut CallWindow, buttons: &[&str]) {
         window.visual.simulate_keystrokes("tab");
         let name = focused_name(&mut window.visual);
         if name.starts_with("More, ") {
-            let place = place_of_keyboard(window);
-            assert!(is_seen(window, place), "{name}");
+            let place = place_of_keyboard(&mut window.visual);
+            assert!(is_seen(&mut window.visual, place), "{name}");
             seen.insert(name);
         }
     }
@@ -510,26 +510,26 @@ fn assert_menu_buttons_are_seen(window: &mut CallWindow, buttons: &[&str]) {
 }
 
 /// A window in the background has no focus events.
-fn bring_to_front(window: &mut CallWindow) {
-    (window.visual).update(|window, _| window.activate_window());
-    collect(&mut window.visual, None);
+pub(super) fn bring_to_front(visual: &mut VisualTestContext) {
+    visual.update(|window, _| window.activate_window());
+    collect(visual, None);
 }
 
 #[gpui_kit::test]
 fn the_menu_button_of_a_tile_shows_while_its_menu_is_open(cx: &mut TestAppContext) {
     let _english = locale_test_lock();
     let mut window = CallWindow::open(cx, gallery_call(), 1700.);
-    bring_to_front(&mut window);
+    bring_to_front(&mut window.visual);
     tab_to_name(&mut window.visual, "More, Guest 0");
-    let button = place_of_keyboard(&mut window);
+    let button = place_of_keyboard(&mut window.visual);
     press_key(&mut window.visual, "enter");
     node(&mut window.visual, "MenuItem", "Pin for me");
-    assert!(is_seen(&mut window, button));
+    assert!(is_seen(&mut window.visual, button));
     press_key(&mut window.visual, "escape");
     assert_eq!(focused_name(&mut window.visual), "More, Guest 0");
-    assert!(is_seen(&mut window, button));
+    assert!(is_seen(&mut window.visual, button));
     window.visual.simulate_keystrokes("tab");
-    assert!(!is_seen(&mut window, button));
+    assert!(!is_seen(&mut window.visual, button));
 }
 
 #[gpui_kit::test]
@@ -537,7 +537,7 @@ fn the_menu_buttons_of_the_people_show_for_the_keyboard(cx: &mut TestAppContext)
     let _english = locale_test_lock();
     let mut window = CallWindow::open(cx, with_people(sharing_call(), 20), 1700.);
     window.change(|call| call.people_open = true);
-    bring_to_front(&mut window);
+    bring_to_front(&mut window.visual);
     assert_menu_buttons_are_seen(&mut window, &["More, Person 11", "More, Person 19"]);
 }
 
@@ -545,7 +545,7 @@ fn the_menu_buttons_of_the_people_show_for_the_keyboard(cx: &mut TestAppContext)
 fn the_menu_buttons_of_the_tiles_show_for_the_keyboard(cx: &mut TestAppContext) {
     let _english = locale_test_lock();
     let mut window = CallWindow::open(cx, gallery_call(), 1700.);
-    bring_to_front(&mut window);
+    bring_to_front(&mut window.visual);
     assert_menu_buttons_are_seen(&mut window, &["More, Guest 0", "More, Guest 7"]);
 }
 
